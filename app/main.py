@@ -20,7 +20,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal, get_db, init_db
@@ -689,6 +690,7 @@ def register_api(
         last_login_at=utcnow(),
     )
     db.add(user)
+    db.flush()
 
     family_id = f"fam_{uuid.uuid4().hex[:10]}"
     raw_refresh = generate_opaque_token(32)
@@ -1505,6 +1507,10 @@ def admin_delete_user_api(
     if target.id == admin_claims["sub"]:
         raise HTTPException(status_code=400, detail="Khong the tu xoa tai khoan Admin dang dang nhap.")
 
+    db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == target.id))
+    db.execute(delete(UserProjectPref).where(UserProjectPref.user_id == target.id))
+    db.execute(delete(SsoTicket).where(SsoTicket.user_id == target.id))
+    db.execute(delete(RefreshSession).where(RefreshSession.user_id == target.id))
     db.delete(target)
     db.commit()
     return {"ok": True, "deleted_id": user_id}
