@@ -23,10 +23,15 @@ from typing import Any
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
-from app.database import IS_SQLITE, engine as shared_engine, normalize_database_url
+from app.database import AUTH_DB_HOST, IS_SQLITE, engine as shared_engine, extract_db_host, normalize_database_url
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 LOCAL_DB_DIR = BASE_DIR / "data"
+STRICT_ISOLATED_PROJECT_DBS = os.getenv("STRICT_ISOLATED_PROJECT_DBS", "true").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+)
 
 PROJECT_DB_SPECS: dict[str, dict[str, str]] = {
     "iris": {
@@ -84,9 +89,9 @@ PROJECT_DB_SPECS: dict[str, dict[str, str]] = {
 }
 
 _LOCK = threading.Lock()
-_ENGINES: dict[str, tuple[Engine, str, str]] = {}
+_ENGINES: dict[str, tuple[Engine, str, str, str]] = {}
 _INITIALIZED_APPS: set[str] = set()
-# Maps app_id -> (Engine, mode_label, table_prefix)
+# Maps app_id -> (Engine, mode_label, table_prefix, safe_host)
 # mode_label in ("dedicated_postgres", "isolated_pg_schema", "separate_sqlite_file")
 
 
@@ -94,7 +99,7 @@ def _utcnow_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _resolve_engine(app_id: str) -> tuple[Engine, str, str]:
+def _resolve_engine(app_id: str) -> tuple[Engine, str, str, str]:
     with _LOCK:
         if app_id in _ENGINES:
             return _ENGINES[app_id]
@@ -104,9 +109,10 @@ def _resolve_engine(app_id: str) -> tuple[Engine, str, str]:
 
         if custom_url:
             norm = normalize_database_url(custom_url)
+            safe_host = extract_db_host(norm)
             if norm.startswith("sqlite"):
                 eng = create_engine(norm, pool_pre_ping=True, connect_args={"check_same_thread": False})
-                entry = (eng, "separate_sqlite_file", "")
+                entry = (eng, "separate_sqlite_file", "", safe_host)
             else:
                 eng = create_engine(
                     norm,
@@ -116,12 +122,16 @@ def _resolve_engine(app_id: str) -> tuple[Engine, str, str]:
                     pool_timeout=10,
                     pool_recycle=300,
                 )
-                entry = (eng, "dedicated_postgres", f"{spec['schema']}.")
+                entry = (eng, "dedicated_postgres", f"{spec['schema']}.", safe_host)
         elif not IS_SQLITE:
-            # Render PostgreSQL: reuse pool safely with strictly isolated schema per project
-            entry = (shared_engine, "isolated_pg_schema", f"{spec['schema']}.")
+            if STRICT_ISOLATED_PROJECT_DBS:
+                raise RuntimeError(
+                    f"Che do cach ly tuyet doi dang bat: can gan bien moi truong {spec['env_var']} "
+                    f"(Neon/PostgreSQL rieng), khong dung chung CSDL dang nhap CoreAuth."
+                )
+            entry = (shared_engine, "isolated_pg_schema", f"{spec['schema']}.", AUTH_DB_HOST)
         else:
-            # Local dev: create 4 separate physical SQLite files under data/
+            # Local dev: create 4 separate physical SQLite files under data/ (strictly separate from coreauth_local.db)
             LOCAL_DB_DIR.mkdir(parents=True, exist_ok=True)
             db_file = LOCAL_DB_DIR / spec["sqlite_file"]
             eng = create_engine(
@@ -129,7 +139,7 @@ def _resolve_engine(app_id: str) -> tuple[Engine, str, str]:
                 pool_pre_ping=True,
                 connect_args={"check_same_thread": False},
             )
-            entry = (eng, "separate_sqlite_file", "")
+            entry = (eng, "separate_sqlite_file", "", f"sqlite:data/{spec['sqlite_file']}")
 
         _ENGINES[app_id] = entry
         return entry
@@ -137,9 +147,9 @@ def _resolve_engine(app_id: str) -> tuple[Engine, str, str]:
 
 def init_single_project_db(app_id: str, force: bool = False) -> dict[str, Any]:
     spec = PROJECT_DB_SPECS[app_id]
-    eng, mode, prefix = _resolve_engine(app_id)
+    eng, mode, prefix, safe_host = _resolve_engine(app_id)
     if not force and app_id in _INITIALIZED_APPS:
-        return {"app_id": app_id, "mode": mode, "schema": spec["schema"], "ok": True}
+        return {"app_id": app_id, "mode": mode, "schema": spec["schema"], "host": safe_host, "ok": True}
 
     with eng.begin() as conn:
         if prefix:
@@ -176,7 +186,7 @@ def init_single_project_db(app_id: str, force: bool = False) -> dict[str, Any]:
             )
         )
     _INITIALIZED_APPS.add(app_id)
-    return {"app_id": app_id, "mode": mode, "schema": spec["schema"], "ok": True}
+    return {"app_id": app_id, "mode": mode, "schema": spec["schema"], "host": safe_host, "ok": True}
 
 
 def init_all_project_dbs() -> list[dict[str, Any]]:
@@ -194,7 +204,7 @@ def delete_user_from_project_dbs(user_id: str) -> None:
     for app_id in PROJECT_DB_SPECS:
         try:
             init_single_project_db(app_id)
-            eng, _, prefix = _resolve_engine(app_id)
+            eng, _, prefix, _ = _resolve_engine(app_id)
             with eng.begin() as conn:
                 conn.execute(text(f"DELETE FROM {prefix}ml_records WHERE user_id = :uid"), {"uid": user_id})
                 conn.execute(text(f"DELETE FROM {prefix}user_profiles WHERE user_id = :uid"), {"uid": user_id})
@@ -222,7 +232,7 @@ def provision_user_project_dbs(
         spec = PROJECT_DB_SPECS[app_id]
         try:
             init_single_project_db(app_id)
-            eng, mode, prefix = _resolve_engine(app_id)
+            eng, mode, prefix, safe_host = _resolve_engine(app_id)
             with eng.begin() as conn:
                 existing = conn.execute(
                     text(f"SELECT user_id FROM {prefix}user_profiles WHERE user_id = :uid"),
@@ -269,6 +279,7 @@ def provision_user_project_dbs(
                     "display_name": spec["display_name"],
                     "db_name": spec["db_name"],
                     "schema": spec["schema"] if prefix else spec["sqlite_file"],
+                    "host": safe_host,
                     "mode": mode,
                     "action": action,
                     "latency_ms": ms,
@@ -302,7 +313,7 @@ def record_project_ml_call(
         return False
     try:
         init_single_project_db(app_id)
-        eng, _, prefix = _resolve_engine(app_id)
+        eng, _, prefix, _ = _resolve_engine(app_id)
         with eng.begin() as conn:
             conn.execute(
                 text(
@@ -333,7 +344,7 @@ def get_user_project_db_overview(user_id: str) -> list[dict[str, Any]]:
     for app_id, spec in PROJECT_DB_SPECS.items():
         try:
             init_single_project_db(app_id)
-            eng, mode, prefix = _resolve_engine(app_id)
+            eng, mode, prefix, safe_host = _resolve_engine(app_id)
             with eng.connect() as conn:
                 prof = conn.execute(
                     text(
@@ -370,17 +381,22 @@ def get_user_project_db_overview(user_id: str) -> list[dict[str, Any]]:
                     .all()
                 )
 
+            location = (
+                f"Dedicated PostgreSQL ({safe_host})"
+                if mode == "dedicated_postgres"
+                else f"PostgreSQL schema {spec['schema']}.*"
+                if mode == "isolated_pg_schema"
+                else f"SQLite file data/{spec['sqlite_file']}"
+            )
             out.append(
                 {
                     "app_id": app_id,
                     "project_code": spec["project_code"],
                     "display_name": spec["display_name"],
                     "db_name": spec["db_name"],
-                    "location": f"PostgreSQL schema `{spec['schema']}.*`"
-                    if mode == "isolated_pg_schema"
-                    else f"Dedicated PostgreSQL (`{spec['env_var']}`)"
-                    if mode == "dedicated_postgres"
-                    else f"SQLite file `data/{spec['sqlite_file']}`",
+                    "host": safe_host,
+                    "isolated_from_auth": safe_host != AUTH_DB_HOST,
+                    "location": location,
                     "mode": mode,
                     "provisioned": prof is not None,
                     "provisioned_at": prof["provisioned_at"] if prof else None,
@@ -409,17 +425,18 @@ def get_all_project_db_statuses() -> list[dict[str, Any]]:
     for app_id, spec in PROJECT_DB_SPECS.items():
         try:
             init_single_project_db(app_id)
-            eng, mode, prefix = _resolve_engine(app_id)
+            eng, mode, prefix, safe_host = _resolve_engine(app_id)
             with eng.connect() as conn:
                 u_cnt = conn.execute(text(f"SELECT COUNT(*) FROM {prefix}user_profiles")).scalar() or 0
                 r_cnt = conn.execute(text(f"SELECT COUNT(*) FROM {prefix}ml_records")).scalar() or 0
             engine_label = (
-                "PostgreSQL (Isolated Schema)"
-                if mode == "isolated_pg_schema"
-                else "Dedicated PostgreSQL"
+                "Dedicated PostgreSQL (Server riêng)"
                 if mode == "dedicated_postgres"
+                else "PostgreSQL (Isolated Schema)"
+                if mode == "isolated_pg_schema"
                 else f"Separate SQLite ({spec['sqlite_file']})"
             )
+            is_isolated = safe_host != AUTH_DB_HOST
             statuses.append(
                 {
                     "module_id": f"{spec['db_name']}_db",
@@ -428,15 +445,22 @@ def get_all_project_db_statuses() -> list[dict[str, Any]]:
                     "name": spec["display_name"],
                     "engine": engine_label,
                     "schema": spec["schema"] if prefix else spec["sqlite_file"],
+                    "host": safe_host,
                     "mode": mode,
                     "connected": True,
                     "tables": [f"{prefix}user_profiles", f"{prefix}ml_records"],
                     "bound_apis": [spec["bound_api"]],
                     "metrics": {
+                        "host": safe_host,
+                        "isolation": "100% Độc lập khỏi auth_db" if is_isolated else "Cảnh báo: trùng auth_db",
                         "provisioned_users": int(u_cnt),
                         "ml_records": int(r_cnt),
                     },
-                    "note": f"Tự động tạo hồ sơ khi đăng ký SSO. Hỗ trợ gắn biến {spec['env_var']} để tách sang server PostgreSQL riêng biệt.",
+                    "note": (
+                        f"CSDL độc lập hoàn toàn (biến {spec['env_var']}), không chứa mật khẩu đăng nhập CoreAuth."
+                        if mode == "dedicated_postgres"
+                        else f"Tách riêng tệp vật lý {spec['sqlite_file']} (không nằm chung với coreauth_local.db)."
+                    ),
                 }
             )
         except Exception as exc:
@@ -446,13 +470,13 @@ def get_all_project_db_statuses() -> list[dict[str, Any]]:
                     "app_id": app_id,
                     "project_code": spec["project_code"],
                     "name": spec["display_name"],
-                    "engine": "Error",
+                    "engine": "Strict Isolation (Chờ gắn URL riêng)",
                     "schema": spec["schema"],
                     "connected": False,
                     "tables": [],
                     "bound_apis": [spec["bound_api"]],
-                    "metrics": {},
-                    "note": str(exc)[:150],
+                    "metrics": {"strict_mode": "ON", "required_env": spec["env_var"]},
+                    "note": str(exc)[:180],
                 }
             )
     return statuses

@@ -2,7 +2,7 @@
 
 from sqlalchemy import func, select
 
-from app.database import IS_SQLITE, SessionLocal
+from app.database import AUTH_DB_HOST, IS_SQLITE, SessionLocal
 from app.models import OAuthApp, RefreshSession, SigningKey, User, utcnow
 
 
@@ -23,16 +23,18 @@ def get_auth_db_status() -> dict:
 
     return {
         "module_id": "auth_db",
-        "name": "Identity & SSO Database Module",
+        "name": "Identity & SSO Database Module (Chỉ lưu Đăng nhập)",
         "schema": "sqlite_local" if IS_SQLITE else "auth",
-        "engine": "SQLite (Local Dev)" if IS_SQLITE else "PostgreSQL (Isolated Schema auth.*)",
+        "engine": "SQLite (Local Dev)" if IS_SQLITE else "PostgreSQL (Dedicated SSO Auth Schema)",
         "connected": True,
         "bound_apis": ["CoreAuth SSO", "DA1 Iris", "DA2 Cancer SVM", "DA3 AQI", "DA4 MovieMatch"],
         "tables": ["users", "refresh_sessions", "oauth_apps", "sso_tickets", "signing_keys"],
         "metrics": {
+            "host": AUTH_DB_HOST,
             "users": int(users),
             "active_sessions": int(active_sessions),
             "registered_apps": int(apps),
             "rsa_keys": int(keys),
         },
+        "note": "CSDL đăng nhập trung tâm SSO — hoàn toàn tách biệt với 4 máy chủ CSDL nghiệp vụ DA1 → DA4.",
     }
