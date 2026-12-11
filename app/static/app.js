@@ -1,32 +1,38 @@
 /* ==========================================================================
-   CoreAuth AI v2.0 — Central ML Portfolio, Modular Gateway & SSO Frontend
+   CoreAuth AI v2.1 — Sakura Rose Canvas, Animated Pets, Forgot Password OTP,
+   Admin User Account Directory & Modular ML Gateway Frontend
    ========================================================================== */
 
 (() => {
   "use strict";
 
-  const THEME_KEY = "coreauth_theme_v1";
+  const THEME_KEY = "coreauth_theme_v2";
+  const MOTION_KEY = "coreauth_motion_v1";
   const $ = (id) => document.getElementById(id);
 
   const state = {
     page: document.body.dataset.page || "login",
-    theme: document.documentElement.getAttribute("data-theme") || "dark",
+    theme: document.documentElement.getAttribute("data-theme") || "light",
+    motionOn: document.documentElement.getAttribute("data-motion") !== "off",
     bootstrap: {},
     authenticated: false,
     modules: [],
     selectedModuleId: "moviematch",
+    adminUsers: [],
     pollTimer: null,
     pollTicks: 0,
     expTimer: null,
     tokenExp: 0,
     prefsCache: {},
     toastTimer: null,
+    lastForgotEmail: "",
+    lastDemoOtp: "",
   };
 
   const SAMPLE_PREFS = {
     moviematch: {
       watchlist_ids: [1, 2571, 79132, 318],
-      default_theme: "dark",
+      default_theme: "light",
       preferred_genres: ["Sci-Fi", "Thriller", "Animation"],
     },
     "air-quality": {
@@ -52,13 +58,29 @@
       .replaceAll("'", "&#39;");
   }
 
+  function formatDateShort(iso) {
+    if (!iso) return "Chưa đăng nhập";
+    try {
+      const d = new Date(iso);
+      return d.toLocaleString("vi-VN", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    } catch (_) {
+      return String(iso).slice(0, 16);
+    }
+  }
+
   function showToast(msg) {
     const el = $("toast");
     if (!el) return;
     el.textContent = msg;
     el.classList.remove("hidden");
     clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => el.classList.add("hidden"), 3100);
+    state.toastTimer = setTimeout(() => el.classList.add("hidden"), 3200);
   }
 
   async function apiJson(url, options = {}) {
@@ -84,13 +106,171 @@
   }
 
   function applyTheme(theme) {
-    state.theme = theme === "light" ? "light" : "dark";
+    state.theme = theme === "dark" ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", state.theme);
     try {
       localStorage.setItem(THEME_KEY, state.theme);
     } catch (_) {}
     $("iconSun")?.classList.toggle("hidden", state.theme === "light");
     $("iconMoon")?.classList.toggle("hidden", state.theme !== "light");
+  }
+
+  function applyMotion(on) {
+    state.motionOn = Boolean(on);
+    if (state.motionOn) {
+      document.documentElement.removeAttribute("data-motion");
+    } else {
+      document.documentElement.setAttribute("data-motion", "off");
+    }
+    try {
+      localStorage.setItem(MOTION_KEY, state.motionOn ? "on" : "off");
+    } catch (_) {}
+    const btn = $("motionToggleBtn");
+    if (btn) btn.textContent = state.motionOn ? "Nền động: Bật" : "Nền động: Tắt";
+  }
+
+  /* ------------------------------------------------------------------------
+     Live Animated Sakura Petals & Soft Rose Bokeh Canvas Background
+     ------------------------------------------------------------------------ */
+
+  function initSakuraCanvas() {
+    const canvas = $("sakuraBgCanvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    let w = (canvas.width = window.innerWidth);
+    let h = (canvas.height = window.innerHeight);
+
+    const orbs = Array.from({ length: 6 }, (_, i) => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      r: 130 + (i % 3) * 70,
+      vx: (Math.random() - 0.5) * 0.28,
+      vy: (Math.random() - 0.5) * 0.22,
+      hue: i % 2 === 0 ? 338 : 12,
+    }));
+
+    const petals = Array.from({ length: 28 }, () => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      size: 6 + Math.random() * 8,
+      speedY: 0.45 + Math.random() * 0.85,
+      speedX: -0.35 + Math.random() * 0.9,
+      angle: Math.random() * Math.PI * 2,
+      spin: (Math.random() - 0.5) * 0.025,
+      swayPhase: Math.random() * Math.PI * 2,
+      swaySpeed: 0.014 + Math.random() * 0.02,
+      alpha: 0.32 + Math.random() * 0.46,
+    }));
+
+    const sparkles = Array.from({ length: 20 }, () => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      r: 1.2 + Math.random() * 2.1,
+      phase: Math.random() * Math.PI * 2,
+      speed: 0.02 + Math.random() * 0.03,
+    }));
+
+    window.addEventListener("resize", () => {
+      w = canvas.width = window.innerWidth;
+      h = canvas.height = window.innerHeight;
+    });
+
+    function drawPetal(p, isDark) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.angle);
+      const flutter = 0.65 + 0.35 * Math.sin(p.swayPhase * 1.4);
+      ctx.scale(1, flutter);
+      ctx.globalAlpha = isDark ? p.alpha * 0.72 : p.alpha * 0.95;
+
+      const grad = ctx.createRadialGradient(0, 0, 1, 0, 0, p.size);
+      if (isDark) {
+        grad.addColorStop(0, "#fda4af");
+        grad.addColorStop(1, "#f472b6");
+      } else {
+        grad.addColorStop(0, "#fff1f5");
+        grad.addColorStop(0.55, "#fbcfe8");
+        grad.addColorStop(1, "#f472b6");
+      }
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, -p.size);
+      ctx.bezierCurveTo(p.size * 0.85, -p.size * 0.65, p.size * 0.8, p.size * 0.55, 0, p.size);
+      ctx.bezierCurveTo(-p.size * 0.8, p.size * 0.55, -p.size * 0.85, -p.size * 0.65, 0, -p.size);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function tick() {
+      ctx.clearRect(0, 0, w, h);
+      if (!state.motionOn) {
+        requestAnimationFrame(tick);
+        return;
+      }
+
+      const isDark = state.theme === "dark";
+
+      // Soft breathing pastel rose orbs
+      for (const o of orbs) {
+        o.x += o.vx;
+        o.y += o.vy;
+        if (o.x < -o.r) o.x = w + o.r;
+        if (o.x > w + o.r) o.x = -o.r;
+        if (o.y < -o.r) o.y = h + o.r;
+        if (o.y > h + o.r) o.y = -o.r;
+
+        const g = ctx.createRadialGradient(o.x, o.y, 0, o.x, o.y, o.r);
+        g.addColorStop(0, `hsla(${o.hue}, 92%, ${isDark ? 58 : 74}%, ${isDark ? 0.11 : 0.16})`);
+        g.addColorStop(1, "transparent");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Gentle starlight shimmer
+      for (const s of sparkles) {
+        s.phase += s.speed;
+        const a = (0.2 + 0.8 * Math.abs(Math.sin(s.phase))) * (isDark ? 0.55 : 0.45);
+        ctx.fillStyle = isDark ? `rgba(251, 207, 232, ${a})` : `rgba(236, 72, 153, ${a})`;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Falling sakura petals
+      for (const p of petals) {
+        p.swayPhase += p.swaySpeed;
+        p.y += p.speedY;
+        p.x += p.speedX + Math.sin(p.swayPhase) * 0.45;
+        p.angle += p.spin;
+        if (p.y > h + 20) {
+          p.y = -20;
+          p.x = Math.random() * w;
+        }
+        if (p.x > w + 25) p.x = -25;
+        if (p.x < -25) p.x = w + 25;
+        drawPetal(p, isDark);
+      }
+
+      requestAnimationFrame(tick);
+    }
+
+    requestAnimationFrame(tick);
+  }
+
+  function bindInteractivePets() {
+    document.querySelectorAll("[data-pet-interactive]").forEach((el) => {
+      el.addEventListener("click", () => {
+        el.classList.remove("is-happy");
+        void el.offsetWidth;
+        el.classList.add("is-happy");
+        setTimeout(() => el.classList.remove("is-happy"), 900);
+      });
+    });
   }
 
   /* ------------------------------------------------------------------------
@@ -172,36 +352,62 @@
   }
 
   /* ------------------------------------------------------------------------
-     Login & Register Page Logic
+     Login, Register & 2-Step Forgot/Reset Password Page
      ------------------------------------------------------------------------ */
 
   function initLoginPage() {
     const errBox = $("authErrorBox");
+    const okBox = $("authSuccessBox");
     const loginForm = $("loginForm");
     const regForm = $("registerForm");
+    const forgotPanel = $("forgotPanel");
+    const modeTabs = $("authModeTabs");
 
     function showError(msg) {
+      okBox?.classList.add("hidden");
       if (!errBox) return;
       errBox.textContent = msg;
       errBox.classList.remove("hidden");
     }
-    function clearError() {
+    function showSuccess(msg) {
       errBox?.classList.add("hidden");
+      if (!okBox) return;
+      okBox.textContent = msg;
+      okBox.classList.remove("hidden");
+    }
+    function clearAlerts() {
+      errBox?.classList.add("hidden");
+      okBox?.classList.add("hidden");
+    }
+
+    function setAuthView(view) {
+      clearAlerts();
+      const isForgot = view === "forgot";
+      modeTabs?.classList.toggle("hidden", isForgot);
+      loginForm?.classList.toggle("hidden", view !== "login");
+      regForm?.classList.toggle("hidden", view !== "register");
+      forgotPanel?.classList.toggle("hidden", !isForgot);
+
+      document.querySelectorAll(".auth-mode-btn").forEach((b) => {
+        const active = b.dataset.authMode === view;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
     }
 
     document.querySelectorAll(".auth-mode-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        clearError();
-        const mode = btn.dataset.authMode;
-        document.querySelectorAll(".auth-mode-btn").forEach((b) => {
-          const active = b === btn;
-          b.classList.toggle("active", active);
-          b.setAttribute("aria-selected", String(active));
-        });
-        loginForm?.classList.toggle("hidden", mode !== "login");
-        regForm?.classList.toggle("hidden", mode !== "register");
-      });
+      btn.addEventListener("click", () => setAuthView(btn.dataset.authMode));
     });
+
+    $("openForgotBtn")?.addEventListener("click", () => {
+      const currentEmail = $("loginEmail")?.value.trim() || "";
+      if (currentEmail && $("forgotEmail")) $("forgotEmail").value = currentEmail;
+      $("forgotDemoCodeBox")?.classList.add("hidden");
+      $("resetPasswordForm")?.classList.add("hidden");
+      setAuthView("forgot");
+    });
+
+    $("backToLoginBtn")?.addEventListener("click", () => setAuthView("login"));
 
     document.querySelectorAll("[data-toggle-pwd]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -242,7 +448,7 @@
 
     loginForm?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      clearError();
+      clearAlerts();
       const btn = $("loginSubmitBtn");
       btn.disabled = true;
       btn.textContent = "Đang xác thực Argon2id & Ký RS256...";
@@ -265,7 +471,7 @@
 
     regForm?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      clearError();
+      clearAlerts();
       const btn = $("registerSubmitBtn");
       btn.disabled = true;
       btn.textContent = "Đang băm Argon2id & khởi tạo tài khoản...";
@@ -286,6 +492,74 @@
       }
     });
 
+    // Forgot Password Step 1: Send 6-digit OTP
+    $("forgotRequestForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearAlerts();
+      const email = $("forgotEmail").value.trim();
+      const btn = $("forgotSendBtn");
+      btn.disabled = true;
+      btn.textContent = "Đang khởi tạo mã OTP 6 số...";
+      try {
+        const res = await apiJson("/api/auth/forgot-password", {
+          method: "POST",
+          body: JSON.stringify({ email }),
+        });
+        state.lastForgotEmail = email;
+        showSuccess(res.message);
+        $("resetPasswordForm")?.classList.remove("hidden");
+        if (res.demo_code) {
+          state.lastDemoOtp = res.demo_code;
+          if ($("forgotDemoCodeVal")) $("forgotDemoCodeVal").textContent = res.demo_code;
+          $("forgotDemoCodeBox")?.classList.remove("hidden");
+        } else {
+          $("forgotDemoCodeBox")?.classList.add("hidden");
+        }
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Gửi lại mã khôi phục 6 số";
+      }
+    });
+
+    $("autoFillOtpBtn")?.addEventListener("click", () => {
+      if ($("resetCode") && state.lastDemoOtp) {
+        $("resetCode").value = state.lastDemoOtp;
+        $("resetNewPassword")?.focus();
+      }
+    });
+
+    // Forgot Password Step 2: Confirm OTP & New Password
+    $("resetPasswordForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearAlerts();
+      const btn = $("resetConfirmBtn");
+      btn.disabled = true;
+      btn.textContent = "Đang cập nhật mật khẩu mới...";
+      try {
+        const email = ($("forgotEmail")?.value || state.lastForgotEmail || "").trim();
+        const res = await apiJson("/api/auth/reset-password", {
+          method: "POST",
+          body: JSON.stringify({
+            email,
+            code: $("resetCode").value.trim(),
+            new_password: $("resetNewPassword").value,
+          }),
+        });
+        if ($("loginEmail")) $("loginEmail").value = email;
+        if ($("loginPassword")) $("loginPassword").value = "";
+        setAuthView("login");
+        showSuccess(res.message);
+        showToast("Đổi mật khẩu thành công! Bạn có thể đăng nhập ngay.");
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = "Xác nhận đổi mật khẩu &rarr;";
+      }
+    });
+
     $("loginPrewakeBtn")?.addEventListener("click", () => {
       triggerPrewakeAll(true);
       showToast("Đã gửi tín hiệu đánh thức song song 4 dịch vụ Render Free!");
@@ -295,7 +569,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     Central Hub Tabs & ML Gateway Playground
+     Central Hub Tabs, ML Gateway Playground & Live Architecture
      ------------------------------------------------------------------------ */
 
   function positionSlider(activeBtn) {
@@ -450,10 +724,6 @@
     }
   }
 
-  /* ------------------------------------------------------------------------
-     Tab 3: Live Modular Architecture & 3 Independent DB Modules
-     ------------------------------------------------------------------------ */
-
   async function loadLiveArchitecture() {
     const mlGrid = $("archMlModulesGrid");
     const dbGrid = $("archDbModulesGrid");
@@ -523,7 +793,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     SSO Launch, RS256 Inspector, Sessions, Prefs & Admin
+     SSO Launch, RS256 Inspector, Sessions, Prefs & Rich Admin User Directory
      ------------------------------------------------------------------------ */
 
   async function handleAppLaunch(appId, directUrl, testOnly = false) {
@@ -669,7 +939,7 @@
     const entry = state.prefsCache[appId];
     if (entry && entry.payload) {
       area.value = JSON.stringify(entry.payload, null, 2);
-      if (label) label.textContent = `Cập nhật lần cuối: ${entry.updated_at || "vừa xong"}`;
+      if (label) label.textContent = `Cập nhật lần cuối: ${formatDateShort(entry.updated_at)}`;
     } else {
       area.value = JSON.stringify(SAMPLE_PREFS[appId] || {}, null, 2);
       if (label) label.textContent = "Đang hiển thị cấu trúc mẫu (chưa lưu lên DB)";
@@ -684,10 +954,254 @@
     } catch (_) {}
   }
 
+  function closeUserModal() {
+    $("userDetailModal")?.classList.add("hidden");
+    document.body.style.overflow = "";
+  }
+
+  async function openUserDetailModal(userId) {
+    const modal = $("userDetailModal");
+    const body = $("userModalBody");
+    const title = $("userModalTitle");
+    const sub = $("userModalSub");
+    if (!modal || !body) return;
+
+    modal.classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    body.innerHTML = `<div class="empty-mini">Đang tải hồ sơ chi tiết từ PostgreSQL...</div>`;
+
+    try {
+      const data = await apiJson(`/api/admin/users/${encodeURIComponent(userId)}/detail`);
+      const u = data.user || {};
+      if (title) title.textContent = `${u.full_name} (${String(u.role || "user").toUpperCase()})`;
+      if (sub) sub.textContent = `${u.email} · ID: ${u.id}`;
+
+      const sessionsHtml = (data.sessions || []).length
+        ? (data.sessions || [])
+            .map(
+              (s) => `
+              <div class="session-row">
+                <div class="session-info">
+                  <div class="session-title">
+                    <span>${escapeHtml(s.family_id)} · Rot #${s.rotation_num}</span>
+                    <span class="status-pill ${s.active ? "status-warm" : "status-sleeping"}">${s.active ? "Đang mở" : "Đã thu hồi"}</span>
+                  </div>
+                  <div class="session-sub">IP: ${escapeHtml(s.ip_address)} · ${escapeHtml(s.device_info.slice(0, 75))}</div>
+                </div>
+              </div>`
+            )
+            .join("")
+        : `<div class="empty-mini">Chưa có phiên thiết bị nào.</div>`;
+
+      const prefsJson = JSON.stringify(data.prefs || {}, null, 2);
+      const logsHtml = (data.recent_logs || []).length
+        ? (data.recent_logs || [])
+            .map(
+              (l) =>
+                `<div class="trace-line">[${escapeHtml(formatDateShort(l.created_at))}] <strong>${escapeHtml(l.app_id)}</strong> · ${escapeHtml(l.event_type)} · ${l.latency_ms}ms · HTTP ${l.status_code}</div>`
+            )
+            .join("")
+        : `<div class="empty-mini">Chưa có nhật ký hoạt động nào.</div>`;
+
+      body.innerHTML = `
+        <div class="user-detail-grid">
+          <div class="mini-metric">
+            <span class="mini-metric-val">${escapeHtml(u.role || "user")}</span>
+            <span class="mini-metric-label">Vai trò (${u.rpm || 30} req/phút)</span>
+          </div>
+          <div class="mini-metric">
+            <span class="mini-metric-val">${u.is_active ? "Hoạt động" : "Đang khóa"}</span>
+            <span class="mini-metric-label">Trạng thái tài khoản</span>
+          </div>
+          <div class="mini-metric">
+            <span class="mini-metric-val" style="font-size:0.86rem">${escapeHtml(formatDateShort(u.created_at))}</span>
+            <span class="mini-metric-label">Ngày tạo tài khoản</span>
+          </div>
+          <div class="mini-metric">
+            <span class="mini-metric-val" style="font-size:0.86rem">${escapeHtml(formatDateShort(u.last_login_at))}</span>
+            <span class="mini-metric-label">Đăng nhập gần nhất</span>
+          </div>
+        </div>
+
+        <div class="modal-section">
+          <h4>Đặt lại mật khẩu trực tiếp cho tài khoản này (Admin Support)</h4>
+          <form id="adminDirectResetForm" class="inline-actions" style="width:100%">
+            <input id="adminDirectNewPwd" type="text" required minlength="8" placeholder="Nhập mật khẩu tạm mới (tối thiểu 8 ký tự)..." style="flex:1;height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-canvas);color:var(--ink-primary)" />
+            <button type="submit" class="btn-primary btn-sm">Cập nhật mật khẩu mới</button>
+          </form>
+        </div>
+
+        <div class="modal-section">
+          <h4>Phiên &amp; Thiết bị đăng nhập gần đây</h4>
+          <div class="session-list">${sessionsHtml}</div>
+        </div>
+
+        <div class="modal-section">
+          <h4>Dữ liệu đồng bộ đa dự án (<code>auth.user_project_prefs</code>)</h4>
+          <pre class="code-box" style="max-height:170px">${escapeHtml(prefsJson)}</pre>
+        </div>
+
+        <div class="modal-section">
+          <h4>Hoạt động gần nhất</h4>
+          <div class="trace-lines">${logsHtml}</div>
+        </div>
+      `;
+
+      $("adminDirectResetForm")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const np = $("adminDirectNewPwd")?.value.trim() || "";
+        if (np.length < 8) return;
+        try {
+          await apiJson(`/api/admin/users/${encodeURIComponent(userId)}/reset-password`, {
+            method: "POST",
+            body: JSON.stringify({ new_password: np }),
+          });
+          showToast(`Đã đổi mật khẩu thành công cho ${u.email} và thu hồi mọi phiên cũ!`);
+          if ($("adminDirectNewPwd")) $("adminDirectNewPwd").value = "";
+        } catch (err) {
+          showToast(`Lỗi đổi mật khẩu: ${err.message}`);
+        }
+      });
+    } catch (err) {
+      body.innerHTML = `<div class="alert-box alert-error">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderAdminUsersTable() {
+    const usersBody = $("adminUsersTbody");
+    const countPill = $("adminUserCountPill");
+    if (!usersBody) return;
+
+    const q = ($("adminUserSearch")?.value || "").trim().toLowerCase();
+    const roleFilter = $("adminUserRoleFilter")?.value || "";
+
+    const filtered = state.adminUsers.filter((u) => {
+      if (roleFilter && u.role !== roleFilter) return false;
+      if (q) {
+        const hay = `${u.full_name} ${u.email} ${u.id}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (countPill) countPill.textContent = `${filtered.length} / ${state.adminUsers.length} tài khoản`;
+
+    if (!filtered.length) {
+      usersBody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--ink-muted)">Không tìm thấy tài khoản nào khớp bộ lọc.</td></tr>`;
+      return;
+    }
+
+    const myId = state.bootstrap?.user?.id || "";
+
+    usersBody.innerHTML = filtered
+      .map(
+        (u) => `
+        <tr>
+          <td>
+            <strong>${escapeHtml(u.full_name)}</strong>
+            <div class="muted-small">${escapeHtml(u.email)}</div>
+            <div class="mono-muted" style="font-size:0.68rem">ID: ${escapeHtml(String(u.id).slice(0, 12))}...</div>
+          </td>
+          <td>
+            <select class="select-input" style="height:32px;width:auto" data-role-user="${escapeHtml(u.id)}">
+              <option value="user" ${u.role === "user" ? "selected" : ""}>user</option>
+              <option value="researcher" ${u.role === "researcher" ? "selected" : ""}>researcher</option>
+              <option value="admin" ${u.role === "admin" ? "selected" : ""}>admin</option>
+            </select>
+          </td>
+          <td>
+            <div class="muted-small">Tạo: <strong>${escapeHtml(formatDateShort(u.created_at))}</strong></div>
+            <div class="muted-small">Cuối: ${escapeHtml(formatDateShort(u.last_login_at))}</div>
+          </td>
+          <td>
+            <div class="kv-mini-list">
+              <span class="tech-chip">${u.active_sessions ?? 0} phiên</span>
+              <span class="tech-chip">${u.total_events ?? 0} lượt</span>
+              <span class="tech-chip">${u.synced_apps ?? 0} sync</span>
+            </div>
+          </td>
+          <td>
+            <span class="status-pill ${u.is_active ? "status-warm" : "status-sleeping"}">
+              <span class="dot"></span>${u.is_active ? "Hoạt động" : "Đang khóa"}
+            </span>
+          </td>
+          <td>
+            <div class="inline-actions">
+              <button type="button" class="btn-primary btn-sm" data-inspect-user="${escapeHtml(u.id)}">Chi tiết</button>
+              <button type="button" class="btn-secondary btn-sm" data-save-user="${escapeHtml(u.id)}" data-active="${u.is_active ? "true" : "false"}">Lưu</button>
+              ${
+                u.id !== myId
+                  ? `<button type="button" class="btn-ghost btn-sm" data-toggle-lock="${escapeHtml(u.id)}" data-next-active="${u.is_active ? "false" : "true"}">${u.is_active ? "Khóa" : "Mở"}</button>
+                     <button type="button" class="btn-ghost btn-sm btn-logout" data-delete-user="${escapeHtml(u.id)}" data-del-email="${escapeHtml(u.email)}">Xóa</button>`
+                  : ""
+              }
+            </div>
+          </td>
+        </tr>
+      `
+      )
+      .join("");
+
+    usersBody.querySelectorAll("[data-inspect-user]").forEach((btn) => {
+      btn.addEventListener("click", () => openUserDetailModal(btn.dataset.inspectUser));
+    });
+
+    usersBody.querySelectorAll("[data-save-user]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const uid = btn.dataset.saveUser;
+        const sel = usersBody.querySelector(`[data-role-user="${uid}"]`);
+        if (!sel) return;
+        try {
+          await apiJson(`/api/admin/users/${encodeURIComponent(uid)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ role: sel.value, is_active: btn.dataset.active === "true" }),
+          });
+          showToast("Đã cập nhật phân quyền RBAC!");
+          loadAdminOverview();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    usersBody.querySelectorAll("[data-toggle-lock]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const uid = btn.dataset.toggleLock;
+        const nextActive = btn.dataset.nextActive === "true";
+        const sel = usersBody.querySelector(`[data-role-user="${uid}"]`);
+        try {
+          await apiJson(`/api/admin/users/${encodeURIComponent(uid)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ role: sel ? sel.value : "user", is_active: nextActive }),
+          });
+          showToast(nextActive ? "Đã mở khóa tài khoản!" : "Đã khóa tài khoản & thu hồi toàn bộ phiên.");
+          loadAdminOverview();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    usersBody.querySelectorAll("[data-delete-user]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const uid = btn.dataset.deleteUser;
+        const email = btn.dataset.delEmail;
+        if (!window.confirm(`Bạn chắc chắn muốn xóa vĩnh viễn tài khoản ${email}?`)) return;
+        try {
+          await apiJson(`/api/admin/users/${encodeURIComponent(uid)}`, { method: "DELETE" });
+          showToast(`Đã xóa tài khoản ${email}.`);
+          loadAdminOverview();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+  }
+
   async function loadAdminOverview() {
     const appsBox = $("adminAppsList");
-    const usersBody = $("adminUsersTbody");
     const logsBody = $("adminLogsTbody");
+    const resetsBox = $("adminPendingResetsBox");
     try {
       const data = await apiJson("/api/admin/overview");
       const s = data.summary || {};
@@ -695,6 +1209,29 @@
       if ($("admSessions")) $("admSessions").textContent = String(s.active_sessions ?? 0);
       if ($("admEvents")) $("admEvents").textContent = String(s.total_events ?? 0);
       if ($("admLatency")) $("admLatency").textContent = `${s.avg_latency_ms ?? 0} ms`;
+
+      if (data.is_admin) {
+        state.adminUsers = data.users || [];
+        renderAdminUsersTable();
+
+        const resets = data.pending_resets || [];
+        if (resetsBox) {
+          if (resets.length) {
+            resetsBox.classList.remove("hidden");
+            resetsBox.innerHTML = `
+              <div style="font-weight:700;margin-bottom:6px">Yêu cầu Quên mật khẩu đang chờ xử lý (${resets.length}):</div>
+              ${resets
+                .map(
+                  (r) =>
+                    `<div class="muted-small" style="margin:3px 0"><strong>${escapeHtml(r.email)}</strong> (${escapeHtml(r.full_name)}) · Mã OTP 6 số: <code>${escapeHtml(r.code_preview)}</code> · Hết hạn: ${escapeHtml(formatDateShort(r.expires_at))}</div>`
+                )
+                .join("")}
+            `;
+          } else {
+            resetsBox.classList.add("hidden");
+          }
+        }
+      }
 
       if (appsBox) {
         const hubUrl = window.location.origin;
@@ -757,47 +1294,6 @@
               showToast("Đã sao chép 3 biến môi trường SDK!");
             } catch (_) {
               showToast("Hãy copy trực tiếp từ dòng mã trên màn hình.");
-            }
-          });
-        });
-      }
-
-      if (usersBody && data.is_admin) {
-        usersBody.innerHTML = (data.users || [])
-          .map(
-            (u) => `
-            <tr>
-              <td><strong>${escapeHtml(u.full_name)}</strong><div class="muted-small">${escapeHtml(u.email)}</div></td>
-              <td>
-                <select class="select-input" style="height:32px;width:auto" data-role-user="${escapeHtml(u.id)}">
-                  <option value="user" ${u.role === "user" ? "selected" : ""}>user</option>
-                  <option value="researcher" ${u.role === "researcher" ? "selected" : ""}>researcher</option>
-                  <option value="admin" ${u.role === "admin" ? "selected" : ""}>admin</option>
-                </select>
-              </td>
-              <td><span class="status-pill ${u.is_active ? "status-warm" : "status-sleeping"}">${u.is_active ? "Active" : "Locked"}</span></td>
-              <td>
-                <button type="button" class="btn-secondary btn-sm" data-save-user="${escapeHtml(u.id)}" data-active="${u.is_active ? "true" : "false"}">Lưu quyền</button>
-              </td>
-            </tr>
-          `
-          )
-          .join("");
-
-        usersBody.querySelectorAll("[data-save-user]").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            const uid = btn.dataset.saveUser;
-            const sel = usersBody.querySelector(`[data-role-user="${uid}"]`);
-            if (!sel) return;
-            try {
-              await apiJson(`/api/admin/users/${encodeURIComponent(uid)}`, {
-                method: "PATCH",
-                body: JSON.stringify({ role: sel.value, is_active: btn.dataset.active === "true" }),
-              });
-              showToast("Đã cập nhật phân quyền RBAC thành công!");
-              loadAdminOverview();
-            } catch (err) {
-              showToast(err.message);
             }
           });
         });
@@ -964,9 +1460,18 @@
       }
     });
 
+    $("adminUserSearch")?.addEventListener("input", renderAdminUsersTable);
+    $("adminUserRoleFilter")?.addEventListener("change", renderAdminUsersTable);
+
     $("refreshAdminBtn")?.addEventListener("click", () => {
       loadAdminOverview();
-      showToast("Đã làm mới thống kê & Telemetry.");
+      showToast("Đã làm mới danh sách tài khoản & Telemetry.");
+    });
+
+    $("userModalClose")?.addEventListener("click", closeUserModal);
+    $("userModalBackdrop")?.addEventListener("click", closeUserModal);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeUserModal();
     });
 
     triggerPrewakeAll(false);
@@ -974,8 +1479,17 @@
 
   function init() {
     applyTheme(state.theme);
+    applyMotion(state.motionOn);
+    initSakuraCanvas();
+    bindInteractivePets();
+
     $("themeToggleBtn")?.addEventListener("click", () => {
       applyTheme(state.theme === "dark" ? "light" : "dark");
+    });
+
+    $("motionToggleBtn")?.addEventListener("click", () => {
+      applyMotion(!state.motionOn);
+      showToast(state.motionOn ? "Đã bật nền động hoa anh đào & thú cưng!" : "Đã tạm dừng chuyển động nền.");
     });
 
     if (state.page === "portal") {

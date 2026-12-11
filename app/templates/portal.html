@@ -13,14 +13,15 @@
       </span>
       <span class="brand-copy">
         <span class="brand-name">CoreAuth AI Hub</span>
-        <span class="brand-tag">Central ML Portfolio · Modular Gateway · SSO</span>
+        <span class="brand-tag">Sakura ML Portfolio · Modular Gateway · SSO</span>
       </span>
     </a>
 
     <div class="header-actions">
       {% if authenticated and user %}
       <div class="user-chip" title="{{ user.email }}">
-        <span class="user-avatar">{{ user.full_name[:2] | upper }}</span>
+        {% set u_parts = user.full_name.split() %}
+        <span class="user-avatar">{{ (u_parts[0][0] ~ (u_parts[-1][0] if u_parts|length > 1 else '')) | upper if u_parts else 'U' }}</span>
         <span class="user-chip-text">
           <strong>{{ user.full_name }}</strong>
           <span class="role-tag role-{{ user.role }}">{{ user.role | upper }}</span>
@@ -31,8 +32,9 @@
       {% endif %}
 
       <a class="btn-ghost btn-hide-sm" href="/docs" target="_blank" rel="noopener">API Docs</a>
+      <button type="button" class="btn-ghost btn-sm btn-hide-sm" id="motionToggleBtn" title="Bật / tắt nền động và thú cưng chuyển động">Nền động: Bật</button>
 
-      <button type="button" class="btn-icon-only" id="themeToggleBtn" aria-label="Chuyển giao diện Sáng / Tối" title="Chuyển chế độ Sáng / Tối">
+      <button type="button" class="btn-icon-only" id="themeToggleBtn" aria-label="Chuyển giao diện Hồng Sáng / Hồng Tối" title="Chuyển chế độ Hồng Sáng / Hồng Nhung Tối">
         <svg id="iconSun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="4" />
           <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
@@ -66,7 +68,7 @@
       </button>
       {% if authenticated and user and user.role in ['admin', 'researcher'] %}
       <button type="button" class="tab-btn" data-tab="admin" role="tab" aria-selected="false">
-        <span>Quản trị &amp; Sửa Hồ sơ</span>
+        <span>Quản trị &amp; Tài khoản</span>
       </button>
       {% endif %}
     </div>
@@ -78,63 +80,114 @@
        TAB 1: GIỚI THIỆU BẢN THÂN + SHOWCASE 4 DỰ ÁN ML (DA1 - DA4)
        ==================================================================== -->
   <section class="tab-panel active" data-tab-panel="overview" role="tabpanel">
-    <!-- Personal Portfolio Hero -->
-    <article class="profile-hero surface-card" id="aboutMeCard">
-      <div class="profile-main-col">
-        <div class="profile-identity-row">
-          {% set name_parts = profile.owner_name.split() %}
-          <div class="profile-avatar-lg" aria-hidden="true">{{ (name_parts[0][0] ~ (name_parts[-1][0] if name_parts|length > 1 else '')) | upper if name_parts else 'AI' }}</div>
-          <div>
-            <span class="eyebrow-label" style="margin-bottom:4px">{{ profile.organization }}</span>
-            <h1 id="dispOwnerName">{{ profile.owner_name }}</h1>
-            <p class="profile-headline" id="dispHeadline">{{ profile.headline }}</p>
+    <!-- Personal Portfolio Hero with Peeking Sakura Kitty & Fluttering Butterfly -->
+    <div class="hero-pet-wrap">
+      <div class="peeking-kitty-anchor peeking-kitty-hero" title="Bấm vào bé mèo Sakura!" data-pet-interactive>
+        <svg class="pet-kitty" width="112" height="66" viewBox="0 0 120 72" fill="none">
+          <path class="pet-tail" d="M98 62 Q115 48 110 30" stroke="#f9a8d4" stroke-width="8" stroke-linecap="round" />
+          <g class="pet-ear-l">
+            <path d="M28 34 L20 8 L45 22 Z" fill="#fff1f5" stroke="#f472b6" stroke-width="2.2" stroke-linejoin="round" />
+            <path d="M29 29 L24 14 L40 23 Z" fill="#fbcfe8" />
+          </g>
+          <g class="pet-ear-r">
+            <path d="M92 34 L100 8 L75 22 Z" fill="#fff1f5" stroke="#f472b6" stroke-width="2.2" stroke-linejoin="round" />
+            <path d="M91 29 L96 14 L80 23 Z" fill="#fbcfe8" />
+          </g>
+          <ellipse cx="60" cy="45" rx="34" ry="25" fill="#fff1f5" stroke="#f472b6" stroke-width="2.2" />
+          <circle cx="80" cy="24" r="5" fill="#f472b6" />
+          <circle cx="85" cy="27" r="4.5" fill="#fb7185" />
+          <circle cx="77" cy="29" r="4.5" fill="#f9a8d4" />
+          <circle cx="81" cy="27" r="2" fill="#fef08a" />
+          <g class="pet-eyes">
+            <circle cx="47" cy="43" r="4.2" fill="#4c1d3d" />
+            <circle cx="48.5" cy="41.5" r="1.4" fill="#ffffff" />
+            <circle cx="73" cy="43" r="4.2" fill="#4c1d3d" />
+            <circle cx="74.5" cy="41.5" r="1.4" fill="#ffffff" />
+          </g>
+          <ellipse cx="38" cy="49" rx="5.5" ry="3" fill="#fda4af" opacity="0.7" />
+          <ellipse cx="82" cy="49" rx="5.5" ry="3" fill="#fda4af" opacity="0.7" />
+          <polygon points="57,47 63,47 60,50" fill="#ec4899" />
+          <path d="M54 52 Q57 55 60 51 Q63 55 66 52" stroke="#831843" stroke-width="1.8" stroke-linecap="round" fill="none" />
+          <ellipse cx="36" cy="65" rx="9" ry="5.5" fill="#fff1f5" stroke="#f472b6" stroke-width="2" />
+          <ellipse cx="84" cy="65" rx="9" ry="5.5" fill="#fff1f5" stroke="#f472b6" stroke-width="2" />
+        </svg>
+        <span class="pet-heart" aria-hidden="true">&#10084;</span>
+      </div>
+
+      <article class="profile-hero surface-card" id="aboutMeCard">
+        <div class="butterfly-hero-badge" aria-hidden="true">
+          <svg class="pet-butterfly" width="42" height="34" viewBox="0 0 64 52" fill="none">
+            <g class="wing-left">
+              <ellipse cx="21" cy="20" rx="14" ry="11" fill="#f472b6" opacity="0.88" />
+              <ellipse cx="23" cy="34" rx="10" ry="8" fill="#fbcfe8" />
+              <circle cx="19" cy="19" r="3" fill="#fff1f2" />
+            </g>
+            <g class="wing-right">
+              <ellipse cx="43" cy="20" rx="14" ry="11" fill="#ec4899" opacity="0.88" />
+              <ellipse cx="41" cy="34" rx="10" ry="8" fill="#f9a8d4" />
+              <circle cx="45" cy="19" r="3" fill="#fff1f2" />
+            </g>
+            <rect x="30" y="15" width="4" height="22" rx="2" fill="#831843" />
+            <path d="M31 15 Q26 7 22 8 M33 15 Q38 7 42 8" stroke="#831843" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+        </div>
+
+        <div class="profile-main-col">
+          <div class="profile-identity-row">
+            {% set name_parts = profile.owner_name.split() %}
+            <div class="profile-avatar-lg" aria-hidden="true">{{ (name_parts[0][0] ~ (name_parts[-1][0] if name_parts|length > 1 else '')) | upper if name_parts else 'AI' }}</div>
+            <div>
+              <span class="eyebrow-label" style="margin-bottom:4px">{{ profile.organization }}</span>
+              <h1 id="dispOwnerName">{{ profile.owner_name }}</h1>
+              <p class="profile-headline" id="dispHeadline">{{ profile.headline }}</p>
+            </div>
+          </div>
+
+          <p class="profile-bio" id="dispBio">{{ profile.bio }}</p>
+
+          <div class="skills-row" id="dispSkills">
+            {% for sk in profile.skills %}
+            <span class="skill-chip">{{ sk }}</span>
+            {% endfor %}
+          </div>
+
+          <div class="profile-links-row">
+            {% if profile.github_url %}
+            <a class="btn-secondary btn-sm" id="dispGithubLink" href="{{ profile.github_url }}" target="_blank" rel="noopener">
+              GitHub Profile &rarr;
+            </a>
+            {% endif %}
+            {% if profile.contact_email %}
+            <a class="btn-ghost btn-sm" id="dispEmailLink" href="mailto:{{ profile.contact_email }}">
+              {{ profile.contact_email }}
+            </a>
+            {% endif %}
+            <button type="button" class="btn-primary btn-sm" id="jumpPlaygroundBtn">
+              Chạy thử 4 Mô hình ML trực tiếp
+            </button>
           </div>
         </div>
 
-        <p class="profile-bio" id="dispBio">{{ profile.bio }}</p>
-
-        <div class="skills-row" id="dispSkills">
-          {% for sk in profile.skills %}
-          <span class="skill-chip">{{ sk }}</span>
-          {% endfor %}
-        </div>
-
-        <div class="profile-links-row">
-          {% if profile.github_url %}
-          <a class="btn-secondary btn-sm" id="dispGithubLink" href="{{ profile.github_url }}" target="_blank" rel="noopener">
-            GitHub Profile &rarr;
-          </a>
-          {% endif %}
-          {% if profile.contact_email %}
-          <a class="btn-ghost btn-sm" id="dispEmailLink" href="mailto:{{ profile.contact_email }}">
-            {{ profile.contact_email }}
-          </a>
-          {% endif %}
-          <button type="button" class="btn-primary btn-sm" id="jumpPlaygroundBtn">
-            Chạy thử 4 Mô hình ML trực tiếp
-          </button>
-        </div>
-      </div>
-
-      <aside class="profile-stats-col">
-        <div class="arch-stat-box">
-          <span class="arch-stat-num">4 Mô-đun</span>
-          <span class="arch-stat-label">ML Services train &amp; deploy độc lập (DA1–DA4)</span>
-        </div>
-        <div class="arch-stat-box">
-          <span class="arch-stat-num">3 DB Modules</span>
-          <span class="arch-stat-label">auth · telemetry · moviematch (kết nối theo nhu cầu)</span>
-        </div>
-        <div class="arch-stat-box">
-          <span class="arch-stat-num">RS256 SSO</span>
-          <span class="arch-stat-label">Xác thực tập trung ~0.3 ms RAM · Argon2id + JWKS</span>
-        </div>
-        <div class="arch-stat-box">
-          <span class="arch-stat-num">LRU + Pre-Wake</span>
-          <span class="arch-stat-label">Cache đầu vào ML, Coalescing &amp; đánh thức song song</span>
-        </div>
-      </aside>
-    </article>
+        <aside class="profile-stats-col">
+          <div class="arch-stat-box">
+            <span class="arch-stat-num">4 Mô-đun</span>
+            <span class="arch-stat-label">ML Services train &amp; deploy độc lập (DA1–DA4)</span>
+          </div>
+          <div class="arch-stat-box">
+            <span class="arch-stat-num">3 DB Modules</span>
+            <span class="arch-stat-label">auth · telemetry · moviematch (kết nối theo nhu cầu)</span>
+          </div>
+          <div class="arch-stat-box">
+            <span class="arch-stat-num">RS256 SSO</span>
+            <span class="arch-stat-label">Xác thực tập trung ~0.3 ms RAM · Argon2id + OTP</span>
+          </div>
+          <div class="arch-stat-box">
+            <span class="arch-stat-num">LRU + Pre-Wake</span>
+            <span class="arch-stat-label">Cache đầu vào ML, Coalescing &amp; đánh thức song song</span>
+          </div>
+        </aside>
+      </article>
+    </div>
 
     <!-- 4 Projects Showcase Header + Pre-Wake Controls -->
     <div class="section-bar">
@@ -232,7 +285,6 @@
     </div>
 
     <div class="two-col-grid">
-      <!-- Left: Request Builder & Presets -->
       <article class="surface-card">
         <div class="card-header-row">
           <div>
@@ -264,7 +316,6 @@
         </div>
       </article>
 
-      <!-- Right: Real-time Telemetry & Response Viewer -->
       <article class="surface-card">
         <div class="card-header-row">
           <div>
@@ -317,7 +368,6 @@
       <button type="button" class="btn-secondary" id="refreshArchBtn">Làm mới trạng thái thực tế</button>
     </div>
 
-    <!-- Visual 4-Tier Pipeline Diagram -->
     <article class="surface-card" style="margin-bottom:18px">
       <div class="card-header-row">
         <div>
@@ -329,14 +379,14 @@
       <div class="pipeline-strip">
         <div class="pipe-node">
           <span class="pipe-step">Tầng 1 · UI</span>
-          <strong>Central Portfolio &amp; SSO Portal</strong>
-          <span class="muted-small">Smart Pre-Wake song song · Dark/Light · Zero-blocking UX</span>
+          <strong>Sakura Portfolio &amp; SSO Portal</strong>
+          <span class="muted-small">Smart Pre-Wake song song · Hồng Sáng/Tối · Canvas động</span>
         </div>
         <div class="pipe-arrow" aria-hidden="true">&rarr;</div>
         <div class="pipe-node">
           <span class="pipe-step">Tầng 2 · Web Server &amp; Auth</span>
           <strong>FastAPI + CoreAuth RS256</strong>
-          <span class="muted-small">Verify RAM ~0.3ms · Rate Limit theo Role · GZip</span>
+          <span class="muted-small">Verify RAM ~0.3ms · OTP Quên mật khẩu · Rate Limit</span>
         </div>
         <div class="pipe-arrow" aria-hidden="true">&rarr;</div>
         <div class="pipe-node">
@@ -353,7 +403,6 @@
       </div>
     </article>
 
-    <!-- Live 4 Independent ML Modules Inventory -->
     <div class="section-bar" style="margin-top:6px">
       <div>
         <h2>4 Mô-đun Học máy Độc lập (<code>app/ml_modules/</code>)</h2>
@@ -364,7 +413,6 @@
       <div class="empty-mini">Đang tải danh sách mô-đun ML...</div>
     </div>
 
-    <!-- Live 3 Independent Database Modules Inventory -->
     <div class="section-bar">
       <div>
         <h2>3 Mô-đun Cơ sở dữ liệu Độc lập (<code>app/db_modules/</code>)</h2>
@@ -420,7 +468,6 @@
       </article>
     </div>
 
-    <!-- Cross-Project User Preferences Sync -->
     <article class="surface-card">
       <div class="card-header-row">
         <div>
@@ -455,7 +502,7 @@
       <h2>Đăng nhập SSO tập trung để mở khóa quản lý phiên &amp; đồng bộ cá nhân</h2>
       <p class="section-sub" style="max-width:620px;margin:8px auto 20px">
         Bạn đang xem cổng trung tâm ở chế độ Khách công khai (vẫn có thể xem giới thiệu, mở 4 dự án và chạy thử ML Gateway).
-        Đăng nhập bằng tài khoản CoreAuth AI để trải nghiệm <strong>RS256 JWT Inspector</strong>, <strong>Refresh Token Rotation</strong>,
+        Đăng nhập bằng tài khoản CoreAuth AI để trải nghiệm <strong>RS256 JWT Inspector</strong>, <strong>Quên mật khẩu OTP</strong>,
         <strong>One-Time SSO Ticket</strong> và <strong>Đồng bộ PostgreSQL</strong>.
       </p>
       <div class="inline-actions" style="justify-content:center">
@@ -467,15 +514,15 @@
   </section>
 
   <!-- ====================================================================
-       TAB 5: QUẢN TRỊ, SỬA HỒ SƠ BẢN THÂN, RBAC, TELEMETRY & SDK
+       TAB 5: QUẢN TRỊ TÀI KHOẢN NGƯỜI DÙNG, HỒ SƠ BẢN THÂN, SDK & TELEMETRY
        ==================================================================== -->
   {% if authenticated and user and user.role in ['admin', 'researcher'] %}
   <section class="tab-panel" data-tab-panel="admin" role="tabpanel">
     <div class="panel-intro">
       <div>
-        <h1>Quản trị Hệ thống, Chỉnh sửa Hồ sơ &amp; SDK Tích hợp</h1>
+        <h1>Quản trị Tài khoản Người dùng, Hồ sơ &amp; SDK Tích hợp</h1>
         <p class="section-sub">
-          Cập nhật phần <strong>Giới thiệu bản thân</strong> trực tiếp trên PostgreSQL, quản lý cấu hình SSO 4 dự án ML và theo dõi Telemetry theo thời gian thực.
+          Xem toàn bộ tài khoản người dùng đã đăng ký, hỗ trợ cấp lại mật khẩu, chỉnh sửa phần <strong>Giới thiệu bản thân</strong> và giám sát Telemetry ML.
         </p>
       </div>
       <button type="button" class="btn-secondary" id="refreshAdminBtn">Làm mới số liệu</button>
@@ -483,7 +530,7 @@
 
     <div class="kpi-grid">
       <article class="surface-card kpi-card">
-        <span class="kpi-label">Tổng tài khoản</span>
+        <span class="kpi-label">Tổng tài khoản đã tạo</span>
         <strong class="kpi-value" id="admUsers">--</strong>
       </article>
       <article class="surface-card kpi-card">
@@ -502,7 +549,49 @@
 
     <div class="admin-stack">
       {% if user.role == 'admin' %}
-      <!-- Editable Personal Profile Form -->
+      <!-- 1. Full Registered User Directory (Answers: Where to view newly created users!) -->
+      <article class="surface-card">
+        <div class="card-header-row">
+          <div>
+            <h2>Danh sách &amp; Thông tin Tài khoản Người dùng (<code>auth.users</code>)</h2>
+            <p class="muted-small">Mọi người dùng tự đăng ký tài khoản mới sẽ xuất hiện ngay tại đây kèm ngày tạo, thiết bị, lịch sử dùng ML và nút đặt lại mật khẩu.</p>
+          </div>
+          <span class="count-pill" id="adminUserCountPill">0 tài khoản</span>
+        </div>
+
+        <div class="user-filter-bar">
+          <div class="field-group" style="flex:1;min-width:220px">
+            <input id="adminUserSearch" type="search" placeholder="Tìm theo họ tên hoặc email người dùng..." />
+          </div>
+          <select id="adminUserRoleFilter" class="select-input" style="width:auto;min-width:165px" aria-label="Lọc theo vai trò">
+            <option value="">Tất cả vai trò</option>
+            <option value="admin">Admin</option>
+            <option value="researcher">Researcher</option>
+            <option value="user">User</option>
+          </select>
+        </div>
+
+        <!-- Pending Forgot-Password OTP Codes for Admin assistance -->
+        <div id="adminPendingResetsBox" class="pending-resets-box hidden"></div>
+
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Tài khoản (Họ tên &amp; Email)</th>
+                <th>Vai trò RBAC</th>
+                <th>Ngày tạo / Đăng nhập cuối</th>
+                <th>Hoạt động</th>
+                <th>Trạng thái</th>
+                <th>Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="adminUsersTbody"></tbody>
+          </table>
+        </div>
+      </article>
+
+      <!-- 2. Editable Personal Profile Form -->
       <article class="surface-card">
         <div class="card-header-row">
           <div>
@@ -558,30 +647,6 @@
         </div>
       </article>
 
-      {% if user.role == 'admin' %}
-      <article class="surface-card">
-        <div class="card-header-row">
-          <div>
-            <h2>Quản lý người dùng &amp; Phân quyền RBAC</h2>
-            <p class="muted-small">Điều chỉnh vai trò <code>user</code> / <code>researcher</code> / <code>admin</code></p>
-          </div>
-        </div>
-        <div class="table-scroll">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Họ tên &amp; Email</th>
-                <th>Vai trò</th>
-                <th>Trạng thái</th>
-                <th>Hành động</th>
-              </tr>
-            </thead>
-            <tbody id="adminUsersTbody"></tbody>
-          </table>
-        </div>
-      </article>
-      {% endif %}
-
       <article class="surface-card">
         <div class="card-header-row">
           <div>
@@ -610,9 +675,90 @@
   {% endif %}
 </main>
 
+<!-- Cute Animated Sakura Animal Meadow Strip above Footer -->
+<div class="pet-meadow" aria-hidden="true">
+  <div class="pet-meadow-inner">
+    <!-- Hopping Bunny -->
+    <div class="pet-slot pet-hop" data-pet-interactive title="Bé Thỏ Dâu Tây">
+      <svg width="56" height="58" viewBox="0 0 64 66" fill="none">
+        <g class="pet-ear-l">
+          <ellipse cx="23" cy="17" rx="5.5" ry="14" transform="rotate(-10 23 17)" fill="#fff5f8" stroke="#f472b6" stroke-width="2" />
+          <ellipse cx="23" cy="18" rx="2.6" ry="9" transform="rotate(-10 23 18)" fill="#fbcfe8" />
+        </g>
+        <g class="pet-ear-r">
+          <ellipse cx="41" cy="17" rx="5.5" ry="14" transform="rotate(10 41 17)" fill="#fff5f8" stroke="#f472b6" stroke-width="2" />
+          <ellipse cx="41" cy="18" rx="2.6" ry="9" transform="rotate(10 41 18)" fill="#fbcfe8" />
+        </g>
+        <circle cx="32" cy="43" r="18" fill="#fff5f8" stroke="#f472b6" stroke-width="2" />
+        <g class="pet-eyes">
+          <circle cx="25" cy="41" r="2.6" fill="#4c1d3d" />
+          <circle cx="39" cy="41" r="2.6" fill="#4c1d3d" />
+        </g>
+        <ellipse cx="20" cy="46" rx="3.8" ry="2.2" fill="#fda4af" opacity="0.75" />
+        <ellipse cx="44" cy="46" rx="3.8" ry="2.2" fill="#fda4af" opacity="0.75" />
+        <circle cx="32" cy="45" r="2" fill="#ec4899" />
+        <path d="M29 48 Q32 51 35 48" stroke="#831843" stroke-width="1.5" stroke-linecap="round" fill="none" />
+      </svg>
+      <span class="pet-heart">&#10084;</span>
+    </div>
+
+    <!-- Cozy Pastel Fox -->
+    <div class="pet-slot pet-breathe" data-pet-interactive title="Bé Cáo Đào">
+      <svg width="68" height="54" viewBox="0 0 76 58" fill="none">
+        <path class="pet-tail" d="M56 44 Q73 36 67 20 Q58 26 54 38 Z" fill="#fb7185" stroke="#be185d" stroke-width="1.6" />
+        <ellipse cx="36" cy="42" rx="22" ry="12" fill="#fda4af" stroke="#ec4899" stroke-width="1.8" />
+        <path d="M18 32 L13 13 L29 24 Z" fill="#fb7185" stroke="#be185d" stroke-width="1.6" />
+        <path d="M44 32 L49 13 L33 24 Z" fill="#fb7185" stroke="#be185d" stroke-width="1.6" />
+        <ellipse cx="31" cy="34" rx="16" ry="13" fill="#fda4af" stroke="#ec4899" stroke-width="1.8" />
+        <path d="M19 37 Q31 46 43 37 Q31 49 19 37 Z" fill="#fff1f5" />
+        <g class="pet-eyes">
+          <path d="M23 32 Q26 29 29 32" stroke="#4c1d3d" stroke-width="2" stroke-linecap="round" />
+          <path d="M33 32 Q36 29 39 32" stroke="#4c1d3d" stroke-width="2" stroke-linecap="round" />
+        </g>
+        <circle cx="31" cy="38" r="2.2" fill="#4c1d3d" />
+      </svg>
+      <span class="pet-heart">&#10084;</span>
+    </div>
+
+    <!-- Little Sakura Bird -->
+    <div class="pet-slot pet-bob" data-pet-interactive title="Bé Chim Anh Đào">
+      <svg width="56" height="50" viewBox="0 0 60 54" fill="none">
+        <ellipse cx="30" cy="31" rx="17" ry="14" fill="#fbcfe8" stroke="#ec4899" stroke-width="2" />
+        <path class="wing-left" d="M18 31 Q8 22 15 16 Q22 22 23 31 Z" fill="#f472b6" />
+        <circle cx="36" cy="26" r="2.6" fill="#4c1d3d" />
+        <polygon points="45,27 54,30 45,33" fill="#fb7185" />
+        <ellipse cx="32" cy="31" rx="3.5" ry="2" fill="#fda4af" />
+        <path d="M26 45 L24 50 M34 45 L36 50" stroke="#be185d" stroke-width="2" stroke-linecap="round" />
+      </svg>
+      <span class="pet-heart">&#10084;</span>
+    </div>
+
+    <!-- Wagging Shiba Puppy -->
+    <div class="pet-slot pet-hop-delay" data-pet-interactive title="Bé Cún Shiba Hồng">
+      <svg width="62" height="56" viewBox="0 0 68 60" fill="none">
+        <path class="pet-tail" d="M52 44 Q64 34 59 24" stroke="#f9a8d4" stroke-width="6" stroke-linecap="round" />
+        <ellipse cx="32" cy="45" rx="18" ry="11" fill="#fde2e8" stroke="#ec4899" stroke-width="1.8" />
+        <path d="M17 25 L12 10 L27 18 Z" fill="#f9a8d4" stroke="#ec4899" stroke-width="1.8" />
+        <path d="M47 25 L52 10 L37 18 Z" fill="#f9a8d4" stroke="#ec4899" stroke-width="1.8" />
+        <circle cx="32" cy="29" r="16" fill="#fde2e8" stroke="#ec4899" stroke-width="1.8" />
+        <ellipse cx="32" cy="34" rx="11" ry="8" fill="#ffffff" />
+        <g class="pet-eyes">
+          <circle cx="25" cy="27" r="2.6" fill="#4c1d3d" />
+          <circle cx="39" cy="27" r="2.6" fill="#4c1d3d" />
+        </g>
+        <ellipse cx="20" cy="32" rx="3.4" ry="2" fill="#fb7185" opacity="0.65" />
+        <ellipse cx="44" cy="32" rx="3.4" ry="2" fill="#fb7185" opacity="0.65" />
+        <ellipse cx="32" cy="32" rx="3" ry="2.1" fill="#4c1d3d" />
+        <path d="M29 36 Q32 39 35 36" stroke="#831843" stroke-width="1.5" stroke-linecap="round" fill="none" />
+      </svg>
+      <span class="pet-heart">&#10084;</span>
+    </div>
+  </div>
+</div>
+
 <footer class="site-footer">
   <div class="footer-inner">
-    <span>{{ profile.owner_name }} &middot; CoreAuth AI Central Hub &amp; 4 Modular ML Services (DA1–DA4)</span>
+    <span>{{ profile.owner_name }} &middot; CoreAuth AI Sakura Hub &amp; 4 Modular ML Services (DA1–DA4)</span>
     <span class="footer-links">
       <a href="/health" target="_blank" rel="noopener">Health</a>
       <span>&middot;</span>

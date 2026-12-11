@@ -2,12 +2,15 @@ import asyncio
 import json
 import os
 import re
+import secrets
+import smtplib
 import threading
 import time
 import uuid
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 from pathlib import Path
 
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request, Response
@@ -29,6 +32,7 @@ from app.models import (
     HubProfile,
     InferenceAuditLog,
     OAuthApp,
+    PasswordResetToken,
     RefreshSession,
     SsoTicket,
     User,
@@ -88,10 +92,10 @@ app = FastAPI(
     title="CoreAuth AI · Central ML Portfolio, Modular Gateway & SSO Hub",
     description=(
         "Ung dung trung tam gioi thieu ban than & 4 du an ML mo-dun hoa (DA1-DA4), "
-        "tich hop he thong xac thuc tap trung RS256/JWKS, One-Time Cross-Domain SSO, "
+        "tich hop he thong xac thuc tap trung RS256/JWKS, Quen mat khau OTP, One-Time Cross-Domain SSO, "
         "cac mo-dun CSDL doc lap, ML Gateway LRU Cache + Coalescing + Circuit Breaker va Smart Pre-Wake."
     ),
-    version="2.0.0",
+    version="2.1.0",
     lifespan=lifespan,
 )
 
@@ -130,6 +134,20 @@ class LoginRequest(BaseModel):
     email: str = Field(min_length=3, max_length=255)
     password: str = Field(min_length=1, max_length=128)
     remember: bool = True
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+    code: str = Field(min_length=6, max_length=12)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class AdminResetPasswordRequest(BaseModel):
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 class SsoExchangeRequest(BaseModel):
@@ -638,7 +656,7 @@ def openid_config():
 @app.get("/health", include_in_schema=False)
 def health(db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
-    return {"status": "ok", "service": "coreauth-hub", "version": "2.0.0", "database": "connected"}
+    return {"status": "ok", "service": "coreauth-hub", "version": "2.1.0", "database": "connected"}
 
 
 # ---------------------------------------------------------------------------
@@ -880,6 +898,163 @@ def revoke_session_api(
     return {"ok": True, "revoked_family": sess.family_id}
 
 
+def _try_send_reset_email(to_email: str, full_name: str, code: str) -> bool:
+    host = (os.getenv("SMTP_HOST") or "").strip()
+    user = (os.getenv("SMTP_USER") or "").strip()
+    pwd = (os.getenv("SMTP_PASS") or "").strip()
+    if not (host and user and pwd):
+        return False
+    port = int(os.getenv("SMTP_PORT") or "587")
+    sender = (os.getenv("SMTP_FROM") or user).strip()
+    try:
+        msg = EmailMessage()
+        msg["Subject"] = "CoreAuth AI — Ma khoi phuc mat khau (15 phut)"
+        msg["From"] = sender
+        msg["To"] = to_email
+        msg.set_content(
+            f"Xin chao {full_name},\n\n"
+            f"Ma xac nhan dat lai mat khau cua ban la: {code}\n"
+            f"Ma co hieu luc trong 15 phut va chi su dung 1 lan.\n\n"
+            f"Neu ban khong thuc hien yeu cau nay, hay bo qua email nay."
+        )
+        with smtplib.SMTP(host, port, timeout=8) as smtp:
+            smtp.starttls()
+            smtp.login(user, pwd)
+            smtp.send_message(msg)
+        return True
+    except Exception:
+        return False
+
+
+@app.post("/api/auth/forgot-password", tags=["Auth"])
+def forgot_password_api(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    email = payload.email.strip().lower()
+    if not EMAIL_RE.match(email):
+        raise HTTPException(status_code=400, detail="Dia chi email khong hop le.")
+
+    rate_key = f"forgot:{_client_ip(request)}:{email}"
+    allowed, retry_after = check_login_rate_limit(rate_key)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Ban yeu cau gui ma qua nhanh. Vui long thu lai sau {retry_after} giay.",
+        )
+
+    user = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+    if user is None or not user.is_active:
+        record_login_failure(rate_key)
+        return {
+            "ok": True,
+            "email_sent": False,
+            "demo_code": None,
+            "message": "Neu email ton tai trong he thong, ma khoi phuc 6 so (hieu luc 15 phut) da duoc khoi tao.",
+        }
+
+    # Invalidate older unused reset tokens for this user
+    now = utcnow()
+    db.execute(
+        update(PasswordResetToken)
+        .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None))
+        .values(used_at=now)
+    )
+
+    code = f"{secrets.randbelow(900000) + 100000}"
+    token_row = PasswordResetToken(
+        id=str(uuid.uuid4()),
+        user_id=user.id,
+        code_hash=hash_opaque_token(f"{user.id}:{code}"),
+        code_preview=code,
+        expires_at=now + timedelta(minutes=15),
+    )
+    db.add(token_row)
+    db.commit()
+
+    sent = _try_send_reset_email(user.email, user.full_name, code)
+    allow_demo = os.getenv("ALLOW_DEMO_RESET_CODE", "1").strip() != "0"
+    # Never expose Admin OTP on public screen; non-admin test accounts get instant OTP when SMTP is unconfigured
+    demo_code = code if (not sent and allow_demo and user.role != "admin") else None
+
+    enqueue_audit_event(app_id="coreauth-hub", event_type="forgot_password", user_id=user.id, status_code=200)
+
+    if sent:
+        msg = "Da gui ma khoi phuc 6 so toi hop thu email cua ban (hieu luc 15 phut)."
+    elif demo_code:
+        msg = f"May chu chua cau hinh SMTP: ma khoi phuc dung thu cua ban la {demo_code} (hieu luc 15 phut)."
+    else:
+        msg = "Da tao ma khoi phuc 6 so (15 phut). Tai khoan Admin can cau hinh SMTP hoac lien he quan tri he thong de nhan ma."
+
+    return {
+        "ok": True,
+        "email_sent": sent,
+        "demo_code": demo_code,
+        "message": msg,
+    }
+
+
+@app.post("/api/auth/reset-password", tags=["Auth"])
+def reset_password_api(
+    payload: ResetPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    email = payload.email.strip().lower()
+    code = payload.code.strip()
+    rate_key = f"reset:{_client_ip(request)}:{email}"
+    allowed, retry_after = check_login_rate_limit(rate_key)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Ban nhap sai ma qua nhieu lan. Vui long thu lai sau {retry_after} giay.",
+        )
+
+    user = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+    if user is None or not user.is_active:
+        record_login_failure(rate_key)
+        raise HTTPException(status_code=400, detail="Email hoac ma khoi phuc khong chinh xac.")
+
+    code_hash = hash_opaque_token(f"{user.id}:{code}")
+    row = (
+        db.execute(
+            select(PasswordResetToken)
+            .where(
+                PasswordResetToken.user_id == user.id,
+                PasswordResetToken.code_hash == code_hash,
+                PasswordResetToken.used_at.is_(None),
+            )
+            .order_by(PasswordResetToken.created_at.desc())
+        )
+        .scalars()
+        .first()
+    )
+
+    now = utcnow()
+    if row is None or (_as_utc(row.expires_at) or now) <= now:
+        record_login_failure(rate_key)
+        raise HTTPException(status_code=400, detail="Ma xac nhan 6 so khong dung hoac da het han (15 phut).")
+
+    clear_login_failures(rate_key)
+    row.used_at = now
+    user.password_hash = hash_password(payload.new_password)
+
+    # Security best practice: revoke all previous sessions on password reset
+    db.execute(
+        update(RefreshSession)
+        .where(RefreshSession.user_id == user.id, RefreshSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    db.commit()
+
+    enqueue_audit_event(app_id="coreauth-hub", event_type="password_reset", user_id=user.id, status_code=200)
+    return {
+        "ok": True,
+        "message": "Doi mat khau thanh cong! Moi phien cu da duoc thu hoi, ban co the dang nhap bang mat khau moi.",
+    }
+
+
 # ---------------------------------------------------------------------------
 # Cross-Domain SSO (One-Time Ticket Mint & Server-to-Server RS256 Exchange)
 # ---------------------------------------------------------------------------
@@ -1114,12 +1289,13 @@ def admin_overview_api(
     if not is_researcher:
         raise HTTPException(status_code=403, detail="Can quyen Researcher hoac Admin de xem thong ke.")
 
+    now = utcnow()
     total_users = db.execute(select(func.count(User.id))).scalar() or 0
     active_sessions = (
         db.execute(
             select(func.count(RefreshSession.id)).where(
                 RefreshSession.revoked_at.is_(None),
-                RefreshSession.expires_at > utcnow(),
+                RefreshSession.expires_at > now,
             )
         ).scalar()
         or 0
@@ -1134,11 +1310,66 @@ def admin_overview_api(
     )
     apps = db.execute(select(OAuthApp).order_by(OAuthApp.sort_order.asc())).scalars().all()
     users = (
-        db.execute(select(User).order_by(User.created_at.desc()).limit(30)).scalars().all()
+        db.execute(select(User).order_by(User.created_at.desc()).limit(100)).scalars().all()
         if is_admin
         else []
     )
     profile = _serialize_profile(db.get(HubProfile, "default"))
+
+    enriched_users = []
+    pending_resets = []
+    if is_admin:
+        sess_rows = db.execute(
+            select(RefreshSession.user_id, func.count(RefreshSession.id))
+            .where(RefreshSession.revoked_at.is_(None), RefreshSession.expires_at > now)
+            .group_by(RefreshSession.user_id)
+        ).all()
+        sess_by_uid = {uid: int(cnt) for uid, cnt in sess_rows}
+
+        evt_rows = db.execute(
+            select(InferenceAuditLog.user_id, func.count(InferenceAuditLog.id))
+            .where(InferenceAuditLog.user_id.is_not(None))
+            .group_by(InferenceAuditLog.user_id)
+        ).all()
+        evt_by_uid = {uid: int(cnt) for uid, cnt in evt_rows}
+
+        pref_rows = db.execute(
+            select(UserProjectPref.user_id, func.count(UserProjectPref.app_id))
+            .group_by(UserProjectPref.user_id)
+        ).all()
+        pref_by_uid = {uid: int(cnt) for uid, cnt in pref_rows}
+
+        user_map = {}
+        for u in users:
+            u_dict = _serialize_user(u)
+            u_dict["active_sessions"] = sess_by_uid.get(u.id, 0)
+            u_dict["total_events"] = evt_by_uid.get(u.id, 0)
+            u_dict["synced_apps"] = pref_by_uid.get(u.id, 0)
+            enriched_users.append(u_dict)
+            user_map[u.id] = u_dict
+
+        reset_rows = (
+            db.execute(
+                select(PasswordResetToken)
+                .where(PasswordResetToken.used_at.is_(None), PasswordResetToken.expires_at > now)
+                .order_by(PasswordResetToken.created_at.desc())
+                .limit(15)
+            )
+            .scalars()
+            .all()
+        )
+        for rr in reset_rows:
+            u_info = user_map.get(rr.user_id)
+            pending_resets.append(
+                {
+                    "id": rr.id,
+                    "user_id": rr.user_id,
+                    "email": u_info["email"] if u_info else rr.user_id,
+                    "full_name": u_info["full_name"] if u_info else "",
+                    "code_preview": rr.code_preview,
+                    "expires_at": rr.expires_at.isoformat() if rr.expires_at else None,
+                }
+            )
 
     return {
         "is_admin": is_admin,
@@ -1150,7 +1381,8 @@ def admin_overview_api(
         },
         "profile": profile,
         "apps": [_serialize_app(a, include_secret=is_admin) for a in apps],
-        "users": [_serialize_user(u) for u in users],
+        "users": enriched_users,
+        "pending_resets": pending_resets,
         "recent_logs": [
             {
                 "id": r.id,
@@ -1165,6 +1397,117 @@ def admin_overview_api(
             for r in recent_logs
         ],
     }
+
+
+@app.get("/api/admin/users/{user_id}/detail", tags=["Admin"])
+def admin_user_detail_api(
+    user_id: str,
+    _admin: dict = Depends(require_admin_claims),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Khong tim thay tai khoan nay.")
+
+    now = utcnow()
+    sessions = (
+        db.execute(
+            select(RefreshSession)
+            .where(RefreshSession.user_id == target.id)
+            .order_by(RefreshSession.created_at.desc())
+            .limit(10)
+        )
+        .scalars()
+        .all()
+    )
+    prefs = (
+        db.execute(select(UserProjectPref).where(UserProjectPref.user_id == target.id))
+        .scalars()
+        .all()
+    )
+    logs = (
+        db.execute(
+            select(InferenceAuditLog)
+            .where(InferenceAuditLog.user_id == target.id)
+            .order_by(InferenceAuditLog.id.desc())
+            .limit(12)
+        )
+        .scalars()
+        .all()
+    )
+
+    prefs_out = {}
+    for p in prefs:
+        try:
+            prefs_out[p.app_id] = json.loads(p.payload_json or "{}")
+        except Exception:
+            prefs_out[p.app_id] = {}
+
+    return {
+        "user": _serialize_user(target),
+        "sessions": [
+            {
+                "id": s.id,
+                "family_id": s.family_id,
+                "rotation_num": s.rotation_num,
+                "ip_address": s.ip_address,
+                "device_info": s.device_info,
+                "active": s.revoked_at is None and (_as_utc(s.expires_at) or now) > now,
+                "created_at": s.created_at.isoformat() if s.created_at else None,
+            }
+            for s in sessions
+        ],
+        "prefs": prefs_out,
+        "recent_logs": [
+            {
+                "app_id": r.app_id,
+                "event_type": r.event_type,
+                "latency_ms": r.latency_ms,
+                "status_code": r.status_code,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in logs
+        ],
+    }
+
+
+@app.post("/api/admin/users/{user_id}/reset-password", tags=["Admin"])
+def admin_reset_user_password_api(
+    user_id: str,
+    body: AdminResetPasswordRequest,
+    _admin: dict = Depends(require_admin_claims),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Khong tim thay tai khoan.")
+
+    target.password_hash = hash_password(body.new_password)
+    db.execute(
+        update(RefreshSession)
+        .where(RefreshSession.user_id == target.id, RefreshSession.revoked_at.is_(None))
+        .values(revoked_at=utcnow())
+    )
+    db.commit()
+    enqueue_audit_event(app_id="coreauth-hub", event_type="admin_pwd_reset", user_id=target.id, status_code=200)
+    return {"ok": True, "email": target.email}
+
+
+@app.delete("/api/admin/users/{user_id}", tags=["Admin"])
+def admin_delete_user_api(
+    user_id: str,
+    admin_claims: dict = Depends(require_admin_claims),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Khong tim thay tai khoan.")
+    if target.id == admin_claims["sub"]:
+        raise HTTPException(status_code=400, detail="Khong the tu xoa tai khoan Admin dang dang nhap.")
+
+    db.delete(target)
+    db.commit()
+    return {"ok": True, "deleted_id": user_id}
 
 
 @app.patch("/api/admin/apps/{app_id}", tags=["Admin"])
