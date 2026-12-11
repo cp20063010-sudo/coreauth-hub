@@ -8,14 +8,21 @@ from sqlalchemy.orm import Session
 from app.models import HubProfile, OAuthApp, User
 from app.security import hash_password
 
+def _resolve_iris_url() -> str:
+    raw = (os.getenv("APP_URL_IRIS") or "").strip().rstrip("/")
+    if not raw or "iris-fastapi-qouo" in raw:
+        return "https://iris-fastapi-1-zxxi.onrender.com"
+    return raw
+
+
 DEFAULT_APPS = [
     {
         "app_id": "iris",
         "project_label": "Dự án 1 · DA1",
-        "display_name": "Iris Classifier API",
+        "display_name": "Iris Classifier API (Botanical QC)",
         "description": "Phân loại 3 loài hoa Iris (Setosa, Versicolor, Virginica) bằng mô hình học máy FastAPI độc lập với chuẩn hóa đặc trưng và độ trễ siêu thấp.",
         "model_info": "Scikit-Learn · FastAPI",
-        "base_url": os.getenv("APP_URL_IRIS", "https://iris-fastapi-1-zxxi.onrender.com").rstrip("/"),
+        "base_url": _resolve_iris_url(),
         "health_path": "/",
         "required_role": "user",
         "sort_order": 1,
@@ -100,7 +107,7 @@ def seed_initial_data(db: Session) -> None:
         )
         db.commit()
 
-    # 3. Seed or gently refresh metadata of the 4 ML Render projects
+    # 3. Seed or migrate the 4 ML Render projects
     changed = False
     for spec in DEFAULT_APPS:
         existing_app = db.get(OAuthApp, spec["app_id"])

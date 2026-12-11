@@ -1,8 +1,15 @@
-"""Independent ML Module DA1: Iris Species Classifier (iris-fastapi-qouo)."""
+"""Independent ML Module DA1: Iris Species Classifier (iris-fastapi-1-zxxi)."""
 
 import os
 
 from app.ml_modules.base import BaseMLModule
+
+
+def _resolve_iris_url() -> str:
+    raw = (os.getenv("APP_URL_IRIS") or "").strip().rstrip("/")
+    if not raw or "iris-fastapi-qouo" in raw:
+        return "https://iris-fastapi-1-zxxi.onrender.com"
+    return raw
 
 
 class IrisClassifierModule(BaseMLModule):
@@ -13,8 +20,8 @@ class IrisClassifierModule(BaseMLModule):
     model_version = "1.0.0"
     algorithm_summary = "Phân loại 3 loài hoa Iris (Setosa, Versicolor, Virginica) từ 4 đặc trưng hình thái cánh/đài hoa."
     training_pipeline = "Huấn luyện & đóng gói mô hình độc lập trong repo DA1 -> Deploy FastAPI microservice riêng trên Render."
-    db_dependency = "Stateless (Không cần DB riêng; tùy chọn ghi Audit sang telemetry_db)"
-    base_url = os.getenv("APP_URL_IRIS", "https://iris-fastapi-1-zxxi.onrender.com").rstrip("/")
+    db_dependency = "CSDL riêng da1_iris (user_profiles & ml_records) + tùy chọn Audit sang telemetry_db"
+    base_url = _resolve_iris_url()
     cache_ttl_seconds = 300
 
     def sample_presets(self) -> list[dict]:
@@ -49,5 +56,5 @@ class IrisClassifierModule(BaseMLModule):
         ]
 
     def execute_upstream(self, payload: dict) -> tuple[int, dict]:
-        # Support standard Iris FastAPI POST /predict
-        return self._http_json(f"{self.base_url}/predict", method="POST", body=payload, timeout=22.0)
+        # Support standard Iris FastAPI POST /predict (allow up to 45s for Render Free cold start)
+        return self._http_json(f"{self.base_url}/predict", method="POST", body=payload, timeout=45.0)

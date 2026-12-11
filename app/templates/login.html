@@ -102,6 +102,18 @@
           </div>
           {% endfor %}
         </div>
+
+        <div class="login-db-strip">
+          <div class="prewake-head" style="margin-bottom:8px">
+            <div>
+              <h2 style="font-size:0.9rem">4 Cơ sở dữ liệu Riêng theo Dự án (Auto-Provisioned)</h2>
+              <p class="muted-small">Khi đăng ký SSO, hệ thống tự tạo không gian CSDL tách biệt cho từng dự án bạn chọn</p>
+            </div>
+          </div>
+          <div class="prewake-grid" id="loginProjectDbsGrid">
+            <div class="prewake-item"><span class="muted-small">Đang kiểm tra 4 CSDL dự án...</span></div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -212,7 +224,7 @@
           {% endif %}
         </form>
 
-        <!-- 2. Register Form -->
+        <!-- 2. Register Form (with Per-Project Auto DB Provisioning) -->
         <form id="registerForm" class="auth-form hidden" autocomplete="on">
           <div class="field-group">
             <label for="regName">Họ và tên</label>
@@ -246,8 +258,30 @@
             </div>
           </div>
 
+          <div class="project-db-picker">
+            <div class="project-db-picker-title">Tự động khởi tạo CSDL riêng cho các dự án:</div>
+            <div class="project-db-check-grid">
+              <label class="project-db-check">
+                <input type="checkbox" name="regProjects" value="iris" checked />
+                <span><strong>DA1</strong> · <code>da1_iris</code></span>
+              </label>
+              <label class="project-db-check">
+                <input type="checkbox" name="regProjects" value="breast-cancer" checked />
+                <span><strong>DA2</strong> · <code>da2_cancer</code></span>
+              </label>
+              <label class="project-db-check">
+                <input type="checkbox" name="regProjects" value="air-quality" checked />
+                <span><strong>DA3</strong> · <code>da3_aqi</code></span>
+              </label>
+              <label class="project-db-check">
+                <input type="checkbox" name="regProjects" value="moviematch" checked />
+                <span><strong>DA4</strong> · <code>da4_moviematch</code></span>
+              </label>
+            </div>
+          </div>
+
           <button type="submit" class="btn-primary btn-full" id="registerSubmitBtn">
-            Đăng ký &amp; Vào Cổng AI &rarr;
+            Đăng ký &amp; Tự tạo CSDL từng Dự án &rarr;
           </button>
         </form>
 

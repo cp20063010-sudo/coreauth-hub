@@ -27,6 +27,14 @@ from sqlalchemy.orm import Session
 from app.database import SessionLocal, get_db, init_db
 from app.db_modules.auth_db import get_auth_db_status
 from app.db_modules.moviematch_db import get_moviematch_db_status
+from app.db_modules.project_dbs import (
+    delete_user_from_project_dbs,
+    get_all_project_db_statuses,
+    get_user_project_db_overview,
+    init_all_project_dbs,
+    provision_user_project_dbs,
+    record_project_ml_call,
+)
 from app.db_modules.telemetry_db import get_telemetry_db_status
 from app.ml_modules.registry import get_gateway_summary, get_ml_module, list_ml_modules
 from app.models import (
@@ -82,6 +90,11 @@ async def lifespan(_app: FastAPI):
     with SessionLocal() as db:
         ensure_signing_keys(db)
         seed_initial_data(db)
+        for app_row in db.execute(select(OAuthApp)).scalars().all():
+            mod = get_ml_module(app_row.app_id)
+            if mod is not None and app_row.base_url:
+                mod.base_url = app_row.base_url.rstrip("/")
+    init_all_project_dbs()
     start_telemetry_worker()
     try:
         yield
@@ -90,13 +103,14 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="CoreAuth AI · Central ML Portfolio, Modular Gateway & SSO Hub",
+    title="CoreAuth AI · Central ML Portfolio, Modular Gateway & Per-Project DB SSO Hub",
     description=(
         "Ung dung trung tam gioi thieu ban than & 4 du an ML mo-dun hoa (DA1-DA4), "
         "tich hop he thong xac thuc tap trung RS256/JWKS, Quen mat khau OTP, One-Time Cross-Domain SSO, "
-        "cac mo-dun CSDL doc lap, ML Gateway LRU Cache + Coalescing + Circuit Breaker va Smart Pre-Wake."
+        "tu dong khoi tao CSDL doc lap cho tung du an (da1_iris, da2_cancer, da3_aqi, da4_moviematch), "
+        "ML Gateway LRU Cache + Coalescing + Circuit Breaker va Smart Pre-Wake."
     ),
-    version="2.1.0",
+    version="2.2.0",
     lifespan=lifespan,
 )
 
@@ -129,6 +143,15 @@ class RegisterRequest(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
     email: str = Field(min_length=5, max_length=255)
     password: str = Field(min_length=8, max_length=128)
+    selected_projects: list[str] = Field(
+        default_factory=lambda: ["iris", "breast-cancer", "air-quality", "moviematch"]
+    )
+
+
+class ProvisionProjectDbsRequest(BaseModel):
+    project_ids: list[str] = Field(
+        default_factory=lambda: ["iris", "breast-cancer", "air-quality", "moviematch"]
+    )
 
 
 class LoginRequest(BaseModel):
@@ -597,6 +620,23 @@ async def gateway_invoke_api(
         user_id=user_id,
         bypass_cache=body.bypass_cache,
     )
+    if user_id and result.get("ok"):
+        summary_obj = {
+            "module_id": module_id,
+            "http_status": result.get("http_status", 200),
+            "cache_hit": bool(result.get("cache_hit")),
+            "data_preview": str(result.get("data"))[:240],
+        }
+        await asyncio.to_thread(
+            record_project_ml_call,
+            module_id,
+            user_id,
+            str(result.get("model_version") or mod.model_version),
+            summary_obj,
+            int(result.get("latency_ms") or 0),
+            bool(result.get("cache_hit")),
+        )
+        result["project_db_logged"] = True
     result["caller_role"] = role
     result["rate_limit_rpm"] = limit_rpm
     return result
@@ -613,6 +653,7 @@ def architecture_live_api():
     db_mods = [
         get_auth_db_status(),
         get_telemetry_db_status(),
+        *get_all_project_db_statuses(),
         get_moviematch_db_status(),
     ]
     return {
@@ -624,7 +665,41 @@ def architecture_live_api():
             "password_hash": "Argon2id",
             "session_strategy": "Refresh Token Rotation + Family Reuse Detection",
             "cross_domain_sso": "One-Time SHA-256 Ticket (30s TTL) -> First-Party Cookie",
+            "per_project_db": "Auto-Provisioned Isolated Schema / Separate DB per Project (DA1-DA4)",
         },
+    }
+
+
+@app.get("/api/project-dbs/public-status", tags=["Per-Project Databases"])
+def project_dbs_public_status_api():
+    return {"project_dbs": get_all_project_db_statuses()}
+
+
+@app.get("/api/project-dbs/mine", tags=["Per-Project Databases"])
+def project_dbs_mine_api(claims: dict = Depends(require_auth_claims)):
+    return {"user_id": claims["sub"], "project_dbs": get_user_project_db_overview(str(claims["sub"]))}
+
+
+@app.post("/api/project-dbs/provision", tags=["Per-Project Databases"])
+def project_dbs_provision_api(
+    body: ProvisionProjectDbsRequest,
+    claims: dict = Depends(require_auth_claims),
+    db: Session = Depends(get_db),
+):
+    user = db.get(User, claims["sub"])
+    if user is None:
+        raise HTTPException(status_code=404, detail="Khong tim thay tai khoan.")
+    provisioned = provision_user_project_dbs(
+        user_id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        role=user.role,
+        project_ids=body.project_ids,
+    )
+    return {
+        "ok": True,
+        "provisioned": provisioned,
+        "project_dbs": get_user_project_db_overview(user.id),
     }
 
 
@@ -657,11 +732,11 @@ def openid_config():
 @app.get("/health", include_in_schema=False)
 def health(db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
-    return {"status": "ok", "service": "coreauth-hub", "version": "2.1.0", "database": "connected"}
+    return {"status": "ok", "service": "coreauth-hub", "version": "2.2.0", "database": "connected"}
 
 
 # ---------------------------------------------------------------------------
-# Authentication APIs (Register, Login, Refresh Rotation, Logout, Sessions)
+# Authentication APIs (Register + Auto Project DB Provision, Login, Refresh)
 # ---------------------------------------------------------------------------
 
 
@@ -689,8 +764,6 @@ def register_api(
         is_active=True,
         last_login_at=utcnow(),
     )
-    db.add(user)
-    db.flush()
 
     family_id = f"fam_{uuid.uuid4().hex[:10]}"
     raw_refresh = generate_opaque_token(32)
@@ -704,14 +777,37 @@ def register_api(
         ip_address=_client_ip(request),
         expires_at=refresh_expiry(),
     )
-    db.add(sess)
-    db.commit()
+    try:
+        db.add(user)
+        db.flush()
+        db.add(sess)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Email nay da duoc dang ky. Hay chuyen sang tab Dang nhap.",
+        )
+
+    # Auto-provision dedicated database/schema space for each selected project (DA1 -> DA4)
+    provisioned_dbs = provision_user_project_dbs(
+        user_id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        role=user.role,
+        project_ids=payload.selected_projects,
+    )
 
     access_jwt, claims = create_access_token(db, user, family_id=family_id, rotation_num=1)
     _set_auth_cookies(response, request, access_jwt, raw_refresh, remember=True)
     enqueue_audit_event(app_id="coreauth-hub", event_type="register", user_id=user.id, status_code=201)
 
-    return {"ok": True, "user": _serialize_user(user), "claims": claims}
+    return {
+        "ok": True,
+        "user": _serialize_user(user),
+        "claims": claims,
+        "provisioned_dbs": provisioned_dbs,
+    }
 
 
 @app.post("/api/auth/login", tags=["Auth"])
@@ -757,6 +853,14 @@ def login_api(
     db.add(sess)
     db.commit()
 
+    # Auto-provision/sync user's isolated profile across all 4 project DBs on SSO login
+    provisioned_dbs = provision_user_project_dbs(
+        user_id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        role=user.role,
+    )
+
     access_jwt, claims = create_access_token(db, user, family_id=family_id, rotation_num=1)
     _set_auth_cookies(response, request, access_jwt, raw_refresh, remember=payload.remember)
 
@@ -768,6 +872,7 @@ def login_api(
         "latency_ms": ms,
         "user": _serialize_user(user),
         "claims": claims,
+        "provisioned_dbs": provisioned_dbs,
     }
 
 
@@ -1460,6 +1565,7 @@ def admin_user_detail_api(
             for s in sessions
         ],
         "prefs": prefs_out,
+        "project_dbs": get_user_project_db_overview(target.id),
         "recent_logs": [
             {
                 "app_id": r.app_id,
@@ -1513,6 +1619,7 @@ def admin_delete_user_api(
     db.execute(delete(RefreshSession).where(RefreshSession.user_id == target.id))
     db.delete(target)
     db.commit()
+    delete_user_from_project_dbs(user_id)
     return {"ok": True, "deleted_id": user_id}
 
 
@@ -1531,6 +1638,9 @@ def admin_update_app_api(
         clean_base = body.base_url.strip().rstrip("/")
         app_obj.base_url = clean_base
         app_obj.callback_url = f"{clean_base}/auth/callback"
+        mod = get_ml_module(app_id)
+        if mod is not None:
+            mod.base_url = clean_base
     if body.health_url:
         app_obj.health_url = body.health_url.strip()
     if body.sso_enabled is not None:

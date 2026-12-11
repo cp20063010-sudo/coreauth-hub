@@ -451,9 +451,9 @@
       clearAlerts();
       const btn = $("loginSubmitBtn");
       btn.disabled = true;
-      btn.textContent = "Đang xác thực Argon2id & Ký RS256...";
+      btn.textContent = "Đang xác thực Argon2id & Đồng bộ 4 CSDL dự án...";
       try {
-        await apiJson("/api/auth/login", {
+        const res = await apiJson("/api/auth/login", {
           method: "POST",
           body: JSON.stringify({
             email: $("loginEmail").value.trim(),
@@ -461,7 +461,15 @@
             remember: Boolean($("loginRemember")?.checked),
           }),
         });
-        window.location.href = "/";
+        const okDbs = (res.provisioned_dbs || []).filter((d) => d.ok).map((d) => d.db_name);
+        if (okDbs.length) {
+          showSuccess(`Đăng nhập thành công & đã đồng bộ ${okDbs.length} CSDL riêng (${okDbs.join(", ")})! Đang mở cổng...`);
+          setTimeout(() => {
+            window.location.href = "/";
+          }, 650);
+        } else {
+          window.location.href = "/";
+        }
       } catch (err) {
         showError(err.message);
         btn.disabled = false;
@@ -472,25 +480,60 @@
     regForm?.addEventListener("submit", async (e) => {
       e.preventDefault();
       clearAlerts();
+      const selected = Array.from(document.querySelectorAll('input[name="regProjects"]:checked')).map((el) => el.value);
       const btn = $("registerSubmitBtn");
       btn.disabled = true;
-      btn.textContent = "Đang băm Argon2id & khởi tạo tài khoản...";
+      btn.textContent = "Đang băm Argon2id & tự tạo CSDL cho từng dự án...";
       try {
-        await apiJson("/api/auth/register", {
+        const res = await apiJson("/api/auth/register", {
           method: "POST",
           body: JSON.stringify({
             full_name: $("regName").value.trim(),
             email: $("regEmail").value.trim(),
             password: $("regPassword").value,
+            selected_projects: selected.length ? selected : ["iris", "breast-cancer", "air-quality", "moviematch"],
           }),
         });
-        window.location.href = "/";
+        const okDbs = (res.provisioned_dbs || []).filter((d) => d.ok).map((d) => d.db_name);
+        if (okDbs.length) {
+          showSuccess(`Đã tạo tài khoản & tự khởi tạo ${okDbs.length} CSDL riêng: ${okDbs.join(", ")}! Đang vào cổng...`);
+          setTimeout(() => {
+            window.location.href = "/";
+          }, 1100);
+        } else {
+          window.location.href = "/";
+        }
       } catch (err) {
         showError(err.message);
         btn.disabled = false;
-        btn.innerHTML = "Đăng ký &amp; Vào Cổng AI &rarr;";
+        btn.innerHTML = "Đăng ký &amp; Tự tạo CSDL từng Dự án &rarr;";
       }
     });
+
+    async function loadLoginProjectDbs() {
+      const grid = $("loginProjectDbsGrid");
+      if (!grid) return;
+      try {
+        const data = await apiJson("/api/project-dbs/public-status");
+        const items = data.project_dbs || [];
+        grid.innerHTML = items
+          .map(
+            (d) => `
+            <div class="prewake-item">
+              <div class="prewake-meta">
+                <span class="prewake-num">${escapeHtml(d.project_code)} · ${escapeHtml(d.schema)}</span>
+                <strong class="prewake-name">${escapeHtml(d.engine)}</strong>
+              </div>
+              <span class="status-pill ${d.connected ? "status-warm" : "status-sleeping"}">
+                <span class="dot"></span>
+                <span class="status-text">${d.connected ? `${d.metrics?.provisioned_users ?? 0} users` : "Offline"}</span>
+              </span>
+            </div>
+          `
+          )
+          .join("");
+      } catch (_) {}
+    }
 
     // Forgot Password Step 1: Send 6-digit OTP
     $("forgotRequestForm")?.addEventListener("submit", async (e) => {
@@ -566,6 +609,7 @@
     });
 
     triggerPrewakeAll(false);
+    loadLoginProjectDbs();
   }
 
   /* ------------------------------------------------------------------------
@@ -601,6 +645,7 @@
     } else if (tabName === "architecture") {
       loadLiveArchitecture();
     } else if (tabName === "security" && state.authenticated) {
+      loadMyProjectDbs();
       loadJwtInspector();
       loadSessions();
       loadUserPrefs();
@@ -954,6 +999,54 @@
     } catch (_) {}
   }
 
+  function renderProjectDbCards(items) {
+    if (!items || !items.length) {
+      return `<div class="empty-mini">Chưa có dữ liệu CSDL dự án.</div>`;
+    }
+    return items
+      .map((d) => {
+        const recentHtml = (d.recent_records || []).length
+          ? `<div class="trace-lines" style="margin-top:8px">${d.recent_records
+              .map(
+                (r) =>
+                  `<div class="trace-line" style="font-size:0.72rem">[${escapeHtml(formatDateShort(r.created_at))}] v${escapeHtml(r.model_version)} · ${r.latency_ms}ms · ${r.cache_hit ? "CACHE HIT" : "LIVE"}</div>`
+              )
+              .join("")}</div>`
+          : `<div class="muted-small" style="margin-top:6px">Chưa có lịch sử suy luận ML — hãy thử gọi ${escapeHtml(d.project_code)} ở tab ML Gateway!</div>`;
+
+        return `
+          <article class="surface-card db-mod-card">
+            <div class="app-card-top">
+              <span class="project-tag">${escapeHtml(d.project_code)} · ${escapeHtml(d.db_name)}</span>
+              <span class="status-pill ${d.provisioned ? "status-warm" : "status-sleeping"}">
+                <span class="dot"></span>${d.provisioned ? "Đã khởi tạo" : "Chưa khởi tạo"}
+              </span>
+            </div>
+            <h3 class="app-title" style="font-size:0.96rem">${escapeHtml(d.display_name)}</h3>
+            <div class="muted-small"><strong>Lưu trữ:</strong> ${escapeHtml(d.location || d.mode || "--")}</div>
+            <div class="kv-mini-list" style="margin-top:6px">
+              <span class="tech-chip">${d.record_count ?? 0} bản ghi ML</span>
+              <span class="tech-chip">Tạo: ${escapeHtml(formatDateShort(d.provisioned_at))}</span>
+              <span class="tech-chip">Đồng bộ: ${escapeHtml(formatDateShort(d.last_synced_at))}</span>
+            </div>
+            ${d.error ? `<div class="muted-small" style="color:var(--danger)">${escapeHtml(d.error)}</div>` : recentHtml}
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  async function loadMyProjectDbs() {
+    const grid = $("myProjectDbsGrid");
+    if (!grid) return;
+    try {
+      const data = await apiJson("/api/project-dbs/mine");
+      grid.innerHTML = renderProjectDbCards(data.project_dbs || []);
+    } catch (err) {
+      grid.innerHTML = `<div class="empty-mini">Không tải được 4 CSDL dự án: ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
   function closeUserModal() {
     $("userDetailModal")?.classList.add("hidden");
     document.body.style.overflow = "";
@@ -994,6 +1087,17 @@
         : `<div class="empty-mini">Chưa có phiên thiết bị nào.</div>`;
 
       const prefsJson = JSON.stringify(data.prefs || {}, null, 2);
+      const projectDbsHtml = (data.project_dbs || []).length
+        ? `<div class="kv-mini-list">${(data.project_dbs || [])
+            .map(
+              (pd) =>
+                `<span class="tech-chip">${escapeHtml(pd.project_code)} (${escapeHtml(pd.db_name)}): ${
+                  pd.provisioned ? `Đã tạo · ${pd.record_count ?? 0} ML` : "Chưa tạo"
+                }</span>`
+            )
+            .join("")}</div>`
+        : `<div class="empty-mini">Chưa khởi tạo CSDL dự án nào.</div>`;
+
       const logsHtml = (data.recent_logs || []).length
         ? (data.recent_logs || [])
             .map(
@@ -1021,6 +1125,11 @@
             <span class="mini-metric-val" style="font-size:0.86rem">${escapeHtml(formatDateShort(u.last_login_at))}</span>
             <span class="mini-metric-label">Đăng nhập gần nhất</span>
           </div>
+        </div>
+
+        <div class="modal-section">
+          <h4>CSDL Riêng theo từng Dự án đã khởi tạo (DA1 &rarr; DA4)</h4>
+          ${projectDbsHtml}
         </div>
 
         <div class="modal-section">
@@ -1253,6 +1362,14 @@
                 }
               </div>
               ${
+                data.is_admin
+                  ? `<div class="url-edit-row">
+                      <input type="url" class="url-edit-input" data-app-url-input="${escapeHtml(a.app_id)}" value="${escapeHtml(a.base_url)}" placeholder="https://your-service.onrender.com" />
+                      <button type="button" class="btn-primary btn-sm" data-save-app-url="${escapeHtml(a.app_id)}">Lưu URL</button>
+                    </div>`
+                  : ""
+              }
+              ${
                 a.client_secret
                   ? `<div class="secret-line">
                       <span><code>COREAUTH_HUB_URL=${escapeHtml(hubUrl)}</code></span>
@@ -1268,6 +1385,43 @@
           `
           )
           .join("");
+
+        appsBox.querySelectorAll("[data-save-app-url]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const appId = btn.dataset.saveAppUrl;
+            const inp = appsBox.querySelector(`[data-app-url-input="${appId}"]`);
+            const rawUrl = (inp?.value || "").trim().replace(/\/+$/, "");
+            if (!/^https?:\/\/.+/i.test(rawUrl)) {
+              showToast("URL không hợp lệ! Hãy nhập đầy đủ https://...");
+              return;
+            }
+            const healthUrl = appId === "iris" ? `${rawUrl}/` : `${rawUrl}/health`;
+            btn.disabled = true;
+            btn.textContent = "Đang lưu...";
+            try {
+              await apiJson(`/api/admin/apps/${encodeURIComponent(appId)}`, {
+                method: "PATCH",
+                body: JSON.stringify({ base_url: rawUrl, health_url: healthUrl }),
+              });
+              // Update Tab 1 project card link immediately in DOM
+              const card = document.querySelector(`[data-app-card="${appId}"]`);
+              if (card) {
+                const urlEl = card.querySelector(".app-url");
+                if (urlEl) urlEl.textContent = rawUrl;
+                const launchBtn = card.querySelector("[data-launch-app]");
+                if (launchBtn) launchBtn.dataset.directUrl = rawUrl;
+              }
+              showToast(`Đã cập nhật URL mới cho ${appId}: ${rawUrl}`);
+              loadAdminOverview();
+              triggerPrewakeAll(true);
+            } catch (err) {
+              showToast(`Không lưu được URL: ${err.message}`);
+            } finally {
+              btn.disabled = false;
+              btn.textContent = "Lưu URL";
+            }
+          });
+        });
 
         appsBox.querySelectorAll("[data-toggle-sso]").forEach((btn) => {
           btn.addEventListener("click", async () => {
@@ -1380,7 +1534,38 @@
     $("gwRunBtn")?.addEventListener("click", runGatewayInvoke);
     $("refreshArchBtn")?.addEventListener("click", () => {
       loadLiveArchitecture();
-      showToast("Đã làm mới trạng thái 4 mô-đun ML & 3 mô-đun DB.");
+      showToast("Đã làm mới trạng thái 4 mô-đun ML & 7 mô-đun CSDL.");
+    });
+
+    $("provisionMyDbsBtn")?.addEventListener("click", async () => {
+      const btn = $("provisionMyDbsBtn");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Đang khởi tạo 4 CSDL...";
+      }
+      try {
+        const res = await apiJson("/api/project-dbs/provision", {
+          method: "POST",
+          body: JSON.stringify({
+            project_ids: ["iris", "breast-cancer", "air-quality", "moviematch"],
+          }),
+        });
+        const grid = $("myProjectDbsGrid");
+        if (grid && Array.isArray(res.project_dbs)) {
+          grid.innerHTML = renderProjectDbCards(res.project_dbs);
+        } else {
+          loadMyProjectDbs();
+        }
+        const okCount = (res.provisioned || []).filter((p) => p.ok).length;
+        showToast(`Đã khởi tạo & đồng bộ thành công ${okCount}/4 CSDL riêng cho tài khoản của bạn!`);
+      } catch (err) {
+        showToast(`Lỗi khởi tạo CSDL: ${err.message}`);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Khởi tạo / Đồng bộ đủ 4 CSDL";
+        }
+      }
     });
 
     $("rotateRefreshBtn")?.addEventListener("click", async () => {

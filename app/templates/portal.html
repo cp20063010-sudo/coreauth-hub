@@ -362,7 +362,7 @@
       <div>
         <h1>Kiến trúc Mô-đun hóa &amp; Tối ưu luồng ML – DB – Server – UI</h1>
         <p class="section-sub">
-          Tách biệt hoàn toàn <strong>4 mô-đun ML độc lập</strong> (train/deploy/bảo trì riêng trên 4 Render Services) và <strong>3 mô-đun CSDL độc lập</strong> kết nối theo nhu cầu từng API.
+          Tách biệt hoàn toàn <strong>4 mô-đun ML độc lập</strong> (train/deploy/bảo trì riêng trên 4 Render Services) và <strong>hệ mô-đun CSDL độc lập</strong> (<code>auth</code>, <code>telemetry</code>, <code>moviematch</code> + <strong>4 CSDL riêng cho DA1 → DA4</strong>).
         </p>
       </div>
       <button type="button" class="btn-secondary" id="refreshArchBtn">Làm mới trạng thái thực tế</button>
@@ -396,9 +396,9 @@
         </div>
         <div class="pipe-arrow" aria-hidden="true">&harr;</div>
         <div class="pipe-node">
-          <span class="pipe-step">Tầng 4 · 3 Mô-đun DB</span>
-          <strong>auth · telemetry · moviematch</strong>
-          <span class="muted-small">Kết nối theo nhu cầu · Pool 2+1 · Async Batch Flush</span>
+          <span class="pipe-step">Tầng 4 · Hệ Mô-đun DB</span>
+          <strong>auth · telemetry · DA1→DA4 DBs</strong>
+          <span class="muted-small">Tự khởi tạo CSDL riêng theo dự án · Pool 2+1 · Async Flush</span>
         </div>
       </div>
     </article>
@@ -415,8 +415,8 @@
 
     <div class="section-bar">
       <div>
-        <h2>3 Mô-đun Cơ sở dữ liệu Độc lập (<code>app/db_modules/</code>)</h2>
-        <p class="section-sub">Tách schema &amp; connector rõ ràng — chỉ kết nối vào đúng API cần dùng và đóng phiên tức thì để bảo vệ pool kết nối</p>
+        <h2>Các Mô-đun Cơ sở dữ liệu Độc lập (<code>app/db_modules/</code>)</h2>
+        <p class="section-sub">Tách riêng <code>auth_db</code>, <code>telemetry_db</code> và <strong>4 CSDL riêng cho từng dự án (<code>da1_iris</code>, <code>da2_cancer</code>, <code>da3_aqi</code>, <code>da4_moviematch</code>)</strong> tự khởi tạo khi đăng ký SSO</p>
       </div>
     </div>
     <div class="three-col-grid" id="archDbModulesGrid">
@@ -425,15 +425,15 @@
   </section>
 
   <!-- ====================================================================
-       TAB 4: XÁC THỰC SSO, RS256 JWT & ĐỒNG BỘ DỮ LIỆU ĐA DỰ ÁN
+       TAB 4: XÁC THỰC SSO, CSDL RIÊNG TỪNG DỰ ÁN & ĐỒNG BỘ DỮ LIỆU
        ==================================================================== -->
   <section class="tab-panel" data-tab-panel="security" role="tabpanel">
     {% if authenticated and user %}
     <div class="panel-intro">
       <div>
-        <h1>Xác thực tập trung RS256 JWKS &amp; Đồng bộ đa dự án</h1>
+        <h1>Xác thực tập trung RS256 JWKS &amp; CSDL Riêng từng Dự án</h1>
         <p class="section-sub">
-          Quản lý chữ ký <code>RS256</code>, thử nghiệm <strong>Refresh Token Rotation</strong>, thu hồi thiết bị từ xa và đồng bộ dữ liệu cá nhân lên PostgreSQL.
+          Quản lý chữ ký <code>RS256</code>, xem <strong>4 CSDL độc lập đã tự động khởi tạo cho tài khoản của bạn</strong> và đồng bộ dữ liệu đa dự án.
         </p>
       </div>
       <div class="inline-actions">
@@ -441,6 +441,20 @@
         <a class="btn-secondary" href="/.well-known/jwks.json" target="_blank" rel="noopener">Mở JWKS JSON</a>
       </div>
     </div>
+
+    <!-- Per-Project Provisioned Databases Card -->
+    <article class="surface-card" style="margin-bottom:18px">
+      <div class="card-header-row">
+        <div>
+          <h2>Không gian Cơ sở dữ liệu Riêng theo từng Dự án (DA1 &rarr; DA4)</h2>
+          <p class="muted-small">Mỗi dự án có bảng <code>user_profiles</code> &amp; <code>ml_records</code> tách biệt hoàn toàn — tự động ghi nhận mỗi lần bạn gọi mô hình ML!</p>
+        </div>
+        <button type="button" class="btn-primary btn-sm" id="provisionMyDbsBtn">Khởi tạo / Đồng bộ đủ 4 CSDL</button>
+      </div>
+      <div class="apps-grid" id="myProjectDbsGrid">
+        <div class="empty-mini">Đang kiểm tra 4 CSDL dự án của bạn...</div>
+      </div>
+    </article>
 
     <div class="two-col-grid" style="margin-bottom:18px">
       <article class="surface-card">
