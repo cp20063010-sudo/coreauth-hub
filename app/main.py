@@ -104,7 +104,7 @@ app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "https://iris-fastapi-qouo.onrender.com",
+        "https://iris-fastapi-1-zxxi.onrender.com",
         "https://breast-cancer-svm-api-nsqn.onrender.com",
         "https://air-quality-forecast-platform-di2t.onrender.com",
         "https://moviematch-api-ystu.onrender.com",

@@ -15,8 +15,8 @@ DEFAULT_APPS = [
         "display_name": "Iris Classifier API",
         "description": "Phân loại 3 loài hoa Iris (Setosa, Versicolor, Virginica) bằng mô hình học máy FastAPI độc lập với chuẩn hóa đặc trưng và độ trễ siêu thấp.",
         "model_info": "Scikit-Learn · FastAPI",
-        "base_url": os.getenv("APP_URL_IRIS", "https://iris-fastapi-qouo.onrender.com").rstrip("/"),
-        "health_path": "/health",
+        "base_url": os.getenv("APP_URL_IRIS", "https://iris-fastapi-1-zxxi.onrender.com").rstrip("/"),
+        "health_path": "/",
         "required_role": "user",
         "sort_order": 1,
     },
@@ -122,6 +122,12 @@ def seed_initial_data(db: Session) -> None:
                     sort_order=spec["sort_order"],
                 )
             )
+            changed = True
+        elif existing_app.app_id == "iris" and "iris-fastapi-qouo" in (existing_app.base_url or ""):
+            base = spec["base_url"]
+            existing_app.base_url = base
+            existing_app.callback_url = f"{base}/auth/callback"
+            existing_app.health_url = f"{base}{spec['health_path']}"
             changed = True
     if changed:
         db.commit()

@@ -14,7 +14,7 @@ class IrisClassifierModule(BaseMLModule):
     algorithm_summary = "Phân loại 3 loài hoa Iris (Setosa, Versicolor, Virginica) từ 4 đặc trưng hình thái cánh/đài hoa."
     training_pipeline = "Huấn luyện & đóng gói mô hình độc lập trong repo DA1 -> Deploy FastAPI microservice riêng trên Render."
     db_dependency = "Stateless (Không cần DB riêng; tùy chọn ghi Audit sang telemetry_db)"
-    base_url = os.getenv("APP_URL_IRIS", "https://iris-fastapi-qouo.onrender.com").rstrip("/")
+    base_url = os.getenv("APP_URL_IRIS", "https://iris-fastapi-1-zxxi.onrender.com").rstrip("/")
     cache_ttl_seconds = 300
 
     def sample_presets(self) -> list[dict]:

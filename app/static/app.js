@@ -343,7 +343,7 @@
       state.pollTimer = setInterval(() => {
         state.pollTicks += 1;
         pollPrewakeOnce();
-        if (state.pollTicks >= 12) {
+        if (state.pollTicks >= 24) {
           clearInterval(state.pollTimer);
           state.pollTimer = null;
         }
