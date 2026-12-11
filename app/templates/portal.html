@@ -1,0 +1,328 @@
+{% extends "base.html" %}
+{% block title %}Cổng AI Suite — CoreAuth AI{% endblock %}
+{% block page_id %}portal{% endblock %}
+
+{% block body %}
+<header class="site-header">
+  <div class="header-inner">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3zm-1 14l-3.5-3.5 1.41-1.41L11 13.17l4.59-4.58L17 10l-6 6z" />
+        </svg>
+      </span>
+      <span class="brand-copy">
+        <span class="brand-name">CoreAuth AI</span>
+        <span class="brand-tag">Centralized SSO &amp; ML Suite Hub</span>
+      </span>
+    </a>
+
+    <div class="header-actions">
+      <div class="user-chip" title="{{ user.email }}">
+        <span class="user-avatar">{{ user.full_name[:2] | upper }}</span>
+        <span class="user-chip-text">
+          <strong>{{ user.full_name }}</strong>
+          <span class="role-tag role-{{ user.role }}">{{ user.role | upper }}</span>
+        </span>
+      </div>
+
+      <a class="btn-ghost btn-hide-sm" href="/docs" target="_blank" rel="noopener">API Docs</a>
+
+      <button type="button" class="btn-icon-only" id="themeToggleBtn" aria-label="Chuyển giao diện Sáng / Tối" title="Chuyển chế độ Sáng / Tối">
+        <svg id="iconSun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+        </svg>
+        <svg id="iconMoon" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+        </svg>
+      </button>
+
+      <button type="button" class="btn-ghost btn-logout" id="logoutBtn">Đăng xuất</button>
+    </div>
+  </div>
+
+  <!-- Spring-Sliding Multi-Tab Navigation Rail -->
+  <nav class="tab-rail" aria-label="Điều hướng cổng AI">
+    <div class="tab-rail-inner" id="portalTabRail" role="tablist">
+      <span class="tab-slider" id="portalTabSlider" aria-hidden="true"></span>
+      <button type="button" class="tab-btn active" data-tab="apps" role="tab" aria-selected="true">
+        <span>Cổng 4 Dự Án AI</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="security" role="tab" aria-selected="false">
+        <span>Phiên &amp; RS256 JWT</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="prefs" role="tab" aria-selected="false">
+        <span>Đồng Bộ Đa Dự Án</span>
+      </button>
+      {% if user.role in ['admin', 'researcher'] %}
+      <button type="button" class="tab-btn" data-tab="admin" role="tab" aria-selected="false">
+        <span>Quản Trị &amp; SDK Tích Hợp</span>
+      </button>
+      {% endif %}
+    </div>
+  </nav>
+</header>
+
+<main class="container">
+  <!-- ====================================================================
+       TAB 1: CỔNG 4 DỰ ÁN AI + SMART PRE-WAKE + SSO LAUNCH
+       ==================================================================== -->
+  <section class="tab-panel active" data-tab-panel="apps" role="tabpanel">
+    <div class="portal-banner surface-card">
+      <div class="portal-banner-copy">
+        <h1>Chào mừng trở lại, {{ user.full_name }}</h1>
+        <p class="section-sub">
+          Phiên định danh <strong>RS256</strong> của bạn đang hoạt động (hạn mức <code>{{ user.rpm }} req/phút</code>).
+          Hệ thống tự động kiểm tra &amp; đánh thức các máy chủ Render Free để bạn mở ứng dụng mượt nhất.
+        </p>
+      </div>
+      <div class="portal-banner-actions">
+        <span class="count-pill" id="warmSummaryPill">Đang kiểm tra 4 dịch vụ...</span>
+        <button type="button" class="btn-primary" id="wakeAllAppsBtn">Đánh thức cả 4 dự án</button>
+      </div>
+    </div>
+
+    <div class="apps-grid" id="portalAppsGrid">
+      {% for app in apps %}
+      <article class="app-card surface-card" data-app-card="{{ app.app_id }}">
+        <div class="app-card-top">
+          <span class="project-tag">{{ app.project_label }}</span>
+          <span class="status-pill status-unknown" data-app-status="{{ app.app_id }}">
+            <span class="dot"></span>
+            <span class="status-text">Đang kiểm tra...</span>
+          </span>
+        </div>
+
+        <h2 class="app-title">{{ app.display_name }}</h2>
+        <div class="app-host">{{ app.base_url }}</div>
+        <p class="app-desc">{{ app.description }}</p>
+
+        <div class="app-tech-row">
+          <span class="tech-chip">{{ app.model_info }}</span>
+          <span class="tech-chip" data-sso-mode-badge="{{ app.app_id }}">
+            {% if app.sso_enabled %}SSO Callback: BẬT{% else %}Direct + Pre-Wake{% endif %}
+          </span>
+        </div>
+
+        <div class="app-card-actions">
+          <button type="button" class="btn-primary btn-launch" data-launch-app="{{ app.app_id }}">
+            Mở ứng dụng &rarr;
+          </button>
+          <button type="button" class="btn-secondary btn-sm" data-test-sso="{{ app.app_id }}" title="Sinh One-Time Ticket thật trong PostgreSQL để kiểm tra luồng SSO">
+            Test SSO Ticket
+          </button>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+
+    <!-- Live SSO Exchange Trace Output -->
+    <article class="surface-card trace-card hidden" id="ssoTraceBox">
+      <div class="card-header-row">
+        <div>
+          <h2 id="ssoTraceTitle">Nhật ký luồng SSO One-Time Ticket</h2>
+          <p class="muted-small" id="ssoTraceSub">Vé 1 lần (SHA-256, TTL 30 giây) vừa được ghi vào schema <code>auth.sso_tickets</code></p>
+        </div>
+        <span class="count-pill" id="ssoTraceMs">-- ms</span>
+      </div>
+      <div class="trace-lines" id="ssoTraceLines"></div>
+    </article>
+  </section>
+
+  <!-- ====================================================================
+       TAB 2: PHIÊN ĐĂNG NHẬP, RS256 JWT INSPECTOR & REFRESH ROTATION
+       ==================================================================== -->
+  <section class="tab-panel" data-tab-panel="security" role="tabpanel">
+    <div class="panel-intro">
+      <div>
+        <h1>Phiên làm việc &amp; Chữ ký RS256 JWKS</h1>
+        <p class="section-sub">
+          Mọi dự án ML xác thực Access Token trực tiếp bằng Public Key từ <code>/.well-known/jwks.json</code> mà không tốn lượt truy vấn PostgreSQL.
+        </p>
+      </div>
+      <div class="inline-actions">
+        <button type="button" class="btn-primary" id="rotateRefreshBtn">Xoay vòng Refresh Token ngay</button>
+        <a class="btn-secondary" href="/.well-known/jwks.json" target="_blank" rel="noopener">Mở JWKS JSON</a>
+      </div>
+    </div>
+
+    <div class="two-col-grid">
+      <article class="surface-card">
+        <div class="card-header-row">
+          <div>
+            <h2>RS256 Access JWT Claims (Đang hoạt động)</h2>
+            <p class="muted-small" id="jwtVerifyMeta">Đang tải thông tin xác thực...</p>
+          </div>
+          <span class="count-pill" id="jwtExpCountdown">--:--</span>
+        </div>
+        <pre class="code-box" id="jwtClaimsBox">{}</pre>
+      </article>
+
+      <article class="surface-card">
+        <div class="card-header-row">
+          <div>
+            <h2>Thiết bị &amp; Phiên Refresh Token (Reuse Detection)</h2>
+            <p class="muted-small">Thu hồi từ xa bất kỳ phiên nào nếu phát hiện thiết bị lạ</p>
+          </div>
+          <button type="button" class="btn-secondary btn-sm" id="reloadSessionsBtn">Làm mới</button>
+        </div>
+        <div class="session-list" id="sessionsList">
+          <div class="empty-mini">Đang tải danh sách phiên...</div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ====================================================================
+       TAB 3: ĐỒNG BỘ DỮ LIỆU CÁ NHÂN ĐA DỰ ÁN (POSTGRESQL)
+       ==================================================================== -->
+  <section class="tab-panel" data-tab-panel="prefs" role="tabpanel">
+    <div class="panel-intro">
+      <div>
+        <h1>Đồng bộ dữ liệu cá nhân xuyên 4 dự án</h1>
+        <p class="section-sub">
+          Lưu tập trung vào bảng <code>auth.user_project_prefs</code> trên PostgreSQL để Tủ phim MovieMatch, trạm AQI yêu thích hay cấu hình ML đi theo tài khoản trên mọi thiết bị.
+        </p>
+      </div>
+      <button type="button" class="btn-secondary" id="loadSamplePrefBtn">Nạp dữ liệu mẫu cho dự án này</button>
+    </div>
+
+    <div class="surface-card prefs-editor-card">
+      <div class="prefs-toolbar">
+        <div class="field-group compact-field">
+          <label for="prefAppSelect">Chọn dự án cần đồng bộ</label>
+          <select id="prefAppSelect" class="select-input">
+            {% for app in apps %}
+            <option value="{{ app.app_id }}">{{ app.project_label }} · {{ app.display_name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <span class="muted-small" id="prefUpdatedLabel">Chưa lưu dữ liệu nào</span>
+      </div>
+
+      <textarea id="prefJsonTextarea" class="json-textarea" rows="11" spellcheck="false" aria-label="Dữ liệu JSON đồng bộ"></textarea>
+
+      <div class="prefs-footer">
+        <span class="muted-small">Dữ liệu được chuẩn hóa JSON (tối đa 64 KB mỗi dự án).</span>
+        <button type="button" class="btn-primary" id="savePrefBtn">Lưu đồng bộ lên PostgreSQL</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================================================================
+       TAB 4: QUẢN TRỊ, RBAC, TELEMETRY & SDK TÍCH HỢP
+       ==================================================================== -->
+  {% if user.role in ['admin', 'researcher'] %}
+  <section class="tab-panel" data-tab-panel="admin" role="tabpanel">
+    <div class="panel-intro">
+      <div>
+        <h1>Trung tâm Quản trị, Telemetry &amp; Tích hợp SDK</h1>
+        <p class="section-sub">
+          Quản lý cấu hình SSO của 4 dự án ML, lấy mã <code>COREAUTH_APP_SECRET</code> gắn vào <code>coreauth_guard.py</code> và giám sát độ trễ suy luận.
+        </p>
+      </div>
+      <button type="button" class="btn-secondary" id="refreshAdminBtn">Làm mới số liệu</button>
+    </div>
+
+    <div class="kpi-grid">
+      <article class="surface-card kpi-card">
+        <span class="kpi-label">Tổng tài khoản</span>
+        <strong class="kpi-value" id="admUsers">--</strong>
+      </article>
+      <article class="surface-card kpi-card">
+        <span class="kpi-label">Phiên đang hoạt động</span>
+        <strong class="kpi-value" id="admSessions">--</strong>
+      </article>
+      <article class="surface-card kpi-card">
+        <span class="kpi-label">Sự kiện SSO &amp; ML Audit</span>
+        <strong class="kpi-value" id="admEvents">--</strong>
+      </article>
+      <article class="surface-card kpi-card">
+        <span class="kpi-label">Độ trễ trung bình</span>
+        <strong class="kpi-value" id="admLatency">-- ms</strong>
+      </article>
+    </div>
+
+    <div class="admin-stack">
+      <article class="surface-card">
+        <div class="card-header-row">
+          <div>
+            <h2>Cấu hình SSO &amp; Mã tích hợp SDK cho 4 dự án ML</h2>
+            <p class="muted-small">Sau khi bạn thêm <code>coreauth_guard.py</code> vào một dự án ML, bật công tắc <strong>SSO Callback</strong> ngay tại đây để kích hoạt đăng nhập 1 chạm.</p>
+          </div>
+        </div>
+        <div class="admin-apps-list" id="adminAppsList">
+          <div class="empty-mini">Đang tải danh sách ứng dụng...</div>
+        </div>
+      </article>
+
+      {% if user.role == 'admin' %}
+      <article class="surface-card">
+        <div class="card-header-row">
+          <div>
+            <h2>Quản lý người dùng &amp; Phân quyền RBAC</h2>
+            <p class="muted-small">Điều chỉnh vai trò <code>user</code> / <code>researcher</code> / <code>admin</code> hoặc khóa phiên tức thời</p>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Họ tên &amp; Email</th>
+                <th>Vai trò</th>
+                <th>Trạng thái</th>
+                <th>Hành động</th>
+              </tr>
+            </thead>
+            <tbody id="adminUsersTbody"></tbody>
+          </table>
+        </div>
+      </article>
+      {% endif %}
+
+      <article class="surface-card">
+        <div class="card-header-row">
+          <div>
+            <h2>Nhật ký Audit &amp; Telemetry ML (Batched Flush)</h2>
+            <p class="muted-small">Ghi bất đồng bộ theo lô mỗi 5 giây / 20 bản ghi để không chặn độ trễ suy luận mô hình</p>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Dự án</th>
+                <th>Sự kiện</th>
+                <th>Model</th>
+                <th>Độ trễ</th>
+                <th>Cache</th>
+                <th>HTTP</th>
+              </tr>
+            </thead>
+            <tbody id="adminLogsTbody"></tbody>
+          </table>
+        </div>
+      </article>
+    </div>
+  </section>
+  {% endif %}
+</main>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>CoreAuth AI &middot; Centralized RS256 JWKS Identity Hub &amp; ML Pre-Wake Orchestrator</span>
+    <span class="footer-links">
+      <a href="/health" target="_blank" rel="noopener">Health</a>
+      <span>&middot;</span>
+      <a href="/.well-known/jwks.json" target="_blank" rel="noopener">JWKS</a>
+      <span>&middot;</span>
+      <a href="/docs" target="_blank" rel="noopener">Swagger UI</a>
+    </span>
+  </div>
+</footer>
+
+<script id="portalBootstrap" type="application/json">
+{{ {"user": user, "claims": claims, "apps": apps, "issuer": issuer} | tojson }}
+</script>
+{% endblock %}

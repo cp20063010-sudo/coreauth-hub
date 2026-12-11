@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+{% block title %}Đăng nhập — CoreAuth AI · Cổng 4 Dự Án ML{% endblock %}
+{% block page_id %}login{% endblock %}
+
+{% block body %}
+<div class="auth-shell">
+  <header class="auth-topbar">
+    <a class="brand" href="/login">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3zm-1 14l-3.5-3.5 1.41-1.41L11 13.17l4.59-4.58L17 10l-6 6z" />
+        </svg>
+      </span>
+      <span class="brand-copy">
+        <span class="brand-name">CoreAuth AI</span>
+        <span class="brand-tag">Centralized ML Identity Hub</span>
+      </span>
+    </a>
+
+    <div class="header-actions">
+      <a class="btn-ghost" href="/.well-known/jwks.json" target="_blank" rel="noopener">JWKS Public Key</a>
+      <a class="btn-ghost" href="/docs" target="_blank" rel="noopener">API Docs</a>
+      <button type="button" class="btn-icon-only" id="themeToggleBtn" aria-label="Chuyển giao diện Sáng / Tối" title="Chuyển chế độ Sáng / Tối">
+        <svg id="iconSun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+        </svg>
+        <svg id="iconMoon" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="auth-main">
+    <!-- Left Editorial Architecture & Live Smart Pre-Wake Panel -->
+    <section class="auth-hero-panel">
+      <div class="auth-hero-copy">
+        <span class="eyebrow-label">Single Sign-On · RS256 JWKS · Render Free</span>
+        <h1>Một danh tính duy nhất cho toàn bộ 4 dự án học máy</h1>
+        <p class="hero-lead">
+          Đăng nhập tập trung bằng <strong>Argon2id</strong> &amp; <strong>Refresh Token Rotation</strong>.
+          Các dịch vụ ML xác thực chữ ký <code>RS256</code> trực tiếp trong RAM (~0.3 ms) không cần truy vấn lại Database xác thực.
+        </p>
+
+        <div class="auth-metric-strip">
+          <div class="mini-metric">
+            <span class="mini-metric-val">~0.3 ms</span>
+            <span class="mini-metric-label">Stateless RS256 Verify</span>
+          </div>
+          <div class="mini-metric">
+            <span class="mini-metric-val">30 giây</span>
+            <span class="mini-metric-label">One-Time SSO Ticket</span>
+          </div>
+          <div class="mini-metric">
+            <span class="mini-metric-val">4 Apps</span>
+            <span class="mini-metric-label">Pre-Wake Song Song</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Smart Pre-Wake Live Monitor on Login Screen -->
+      <div class="prewake-panel">
+        <div class="prewake-head">
+          <div>
+            <h2>Smart Pre-Wake Orchestrator</h2>
+            <p class="muted-small">Tự động gửi ping <code>/health</code> đánh thức 4 dịch vụ Render Free ngay khi bạn đăng nhập</p>
+          </div>
+          <button type="button" class="btn-secondary btn-sm" id="loginPrewakeBtn">Đánh thức ngay</button>
+        </div>
+
+        <div class="prewake-grid" id="loginPrewakeGrid">
+          {% for app in apps %}
+          <div class="prewake-item" data-prewake-app="{{ app.app_id }}">
+            <div class="prewake-meta">
+              <span class="prewake-num">{{ app.project_label }}</span>
+              <strong class="prewake-name">{{ app.display_name }}</strong>
+            </div>
+            <span class="status-pill status-unknown" data-prewake-status="{{ app.app_id }}">
+              <span class="dot"></span>
+              <span class="status-text">Đang kiểm tra...</span>
+            </span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Interactive Sign-In / Sign-Up Card -->
+    <section class="auth-card surface-card">
+      <div class="auth-mode-tabs" role="tablist" aria-label="Chế độ xác thực">
+        <button type="button" class="auth-mode-btn active" data-auth-mode="login" role="tab" aria-selected="true">
+          Đăng nhập
+        </button>
+        <button type="button" class="auth-mode-btn" data-auth-mode="register" role="tab" aria-selected="false">
+          Tạo tài khoản mới
+        </button>
+      </div>
+
+      <div id="authErrorBox" class="alert-box alert-error hidden" role="alert"></div>
+
+      <!-- Sign In Form -->
+      <form id="loginForm" class="auth-form" autocomplete="on">
+        <div class="field-group">
+          <label for="loginEmail">Email tài khoản</label>
+          <input
+            id="loginEmail"
+            type="email"
+            required
+            autocomplete="email"
+            placeholder="name@example.com"
+            value="{% if show_demo_hint %}{{ demo_email }}{% endif %}"
+          />
+        </div>
+
+        <div class="field-group">
+          <div class="field-label-row">
+            <label for="loginPassword">Mật khẩu</label>
+            <span class="mono-muted">Argon2id</span>
+          </div>
+          <div class="password-wrap">
+            <input
+              id="loginPassword"
+              type="password"
+              required
+              autocomplete="current-password"
+              placeholder="Nhập mật khẩu của bạn..."
+            />
+            <button type="button" class="pwd-toggle" data-toggle-pwd="loginPassword">Hiện</button>
+          </div>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="loginRemember" checked />
+          <span>Giữ phiên đăng nhập 7 ngày (HttpOnly Rotation Cookie)</span>
+        </label>
+
+        <button type="submit" class="btn-primary btn-full" id="loginSubmitBtn">
+          Đăng nhập vào AI Suite &rarr;
+        </button>
+
+        {% if show_demo_hint %}
+        <div class="demo-hint-box">
+          <div class="demo-hint-title">Tài khoản Admin khởi tạo lần đầu:</div>
+          <div class="demo-hint-row">
+            <code>{{ demo_email }}</code> &middot; <code>Admin@2026!</code>
+            <button type="button" class="link-btn" id="fillDemoBtn">Điền nhanh</button>
+          </div>
+        </div>
+        {% endif %}
+      </form>
+
+      <!-- Register Form -->
+      <form id="registerForm" class="auth-form hidden" autocomplete="on">
+        <div class="field-group">
+          <label for="regName">Họ và tên</label>
+          <input id="regName" type="text" required minlength="2" maxlength="120" placeholder="Ví dụ: Phạm Cường" />
+        </div>
+
+        <div class="field-group">
+          <label for="regEmail">Email</label>
+          <input id="regEmail" type="email" required autocomplete="email" placeholder="ban@example.com" />
+        </div>
+
+        <div class="field-group">
+          <div class="field-label-row">
+            <label for="regPassword">Mật khẩu (tối thiểu 8 ký tự)</label>
+            <span class="mono-muted" id="pwdStrengthText">Độ mạnh: --</span>
+          </div>
+          <div class="password-wrap">
+            <input
+              id="regPassword"
+              type="password"
+              required
+              minlength="8"
+              maxlength="128"
+              autocomplete="new-password"
+              placeholder="Kết hợp chữ hoa, số &amp; ký tự đặc biệt"
+            />
+            <button type="button" class="pwd-toggle" data-toggle-pwd="regPassword">Hiện</button>
+          </div>
+          <div class="strength-bar">
+            <div class="strength-fill" id="pwdStrengthFill"></div>
+          </div>
+        </div>
+
+        <button type="submit" class="btn-primary btn-full" id="registerSubmitBtn">
+          Đăng ký &amp; Vào Cổng AI &rarr;
+        </button>
+      </form>
+
+      <div class="auth-card-foot">
+        Dùng chung PostgreSQL schema riêng <code>auth.*</code> &middot; Không ảnh hưởng dữ liệu MovieMatch.
+      </div>
+    </section>
+  </main>
+</div>
+{% endblock %}

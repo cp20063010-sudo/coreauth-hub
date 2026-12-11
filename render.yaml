@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: coreauth-hub
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: AUTH_ISSUER
+        value: https://coreauth-hub.onrender.com
+      - key: ADMIN_EMAIL
+        value: admin@coreauth.local
+      - key: ADMIN_PASSWORD
+        sync: false

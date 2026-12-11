@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}CoreAuth AI — Cổng Xác Thực Tập Trung &amp; Điều Phối ML{% endblock %}</title>
+  <meta
+    name="description"
+    content="CoreAuth AI: Hệ thống xác thực tập trung RS256/JWKS, One-Time Cross-Domain SSO, Smart Pre-Wake Render Free và tối ưu luồng 4 dự án Machine Learning."
+  />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23df921e'/%3E%3Cpath d='M16 7l7 3v5.5c0 4.6-3 8.5-7 9.8-4-1.3-7-5.2-7-9.8V10l7-3z' fill='%23101319'/%3E%3C/svg%3E"
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("coreauth_theme_v1");
+        if (saved === "light" || saved === "dark") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=1" />
+  <script src="{{ url_for('static', path='/app.js') }}?v=1" defer></script>
+</head>
+<body data-page="{% block page_id %}login{% endblock %}">
+  {% block body %}{% endblock %}
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+</body>
+</html>

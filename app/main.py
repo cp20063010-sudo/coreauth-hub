@@ -1,0 +1,1029 @@
+import json
+import os
+import re
+import time
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select, text, update
+from sqlalchemy.orm import Session
+
+from app.database import SessionLocal, get_db, init_db
+from app.models import (
+    InferenceAuditLog,
+    OAuthApp,
+    RefreshSession,
+    SsoTicket,
+    User,
+    UserProjectPref,
+    utcnow,
+)
+from app.prewake import get_statuses, trigger_prewake
+from app.security import (
+    ACCESS_TOKEN_TTL_SECONDS,
+    REFRESH_TOKEN_TTL_DAYS,
+    ROLE_RANK,
+    ROLE_RPM,
+    SSO_TICKET_TTL_SECONDS,
+    check_login_rate_limit,
+    clear_login_failures,
+    constant_time_equals,
+    create_access_token,
+    ensure_signing_keys,
+    generate_opaque_token,
+    get_issuer,
+    get_jwks_document,
+    has_required_role,
+    hash_opaque_token,
+    hash_password,
+    record_login_failure,
+    refresh_expiry,
+    ticket_expiry,
+    verify_access_token,
+    verify_password,
+)
+from app.seed import seed_initial_data
+from app.telemetry import enqueue_audit_event, start_telemetry_worker, stop_telemetry_worker
+
+BASE_DIR = Path(__file__).resolve().parent
+ACCESS_COOKIE = "coreauth_access"
+REFRESH_COOKIE = "coreauth_refresh"
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    with SessionLocal() as db:
+        ensure_signing_keys(db)
+        seed_initial_data(db)
+    start_telemetry_worker()
+    try:
+        yield
+    finally:
+        stop_telemetry_worker()
+
+
+app = FastAPI(
+    title="CoreAuth AI · Centralized SSO Hub",
+    description=(
+        "He thong xac thuc danh tinh tap trung RS256/JWKS, One-Time Cross-Domain SSO Ticket, "
+        "Smart Pre-Wake Render Free, dong bo du lieu da du an va giam sat hieu nang mo hinh ML."
+    ),
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(GZipMiddleware, minimum_size=500)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://iris-fastapi-qouo.onrender.com",
+        "https://breast-cancer-svm-api-nsqn.onrender.com",
+        "https://air-quality-forecast-platform-di2t.onrender.com",
+        "https://moviematch-api-ystu.onrender.com",
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+templates = Jinja2Templates(directory=BASE_DIR / "templates")
+
+
+# ---------------------------------------------------------------------------
+# Pydantic Schemas
+# ---------------------------------------------------------------------------
+
+
+class RegisterRequest(BaseModel):
+    full_name: str = Field(min_length=2, max_length=120)
+    email: str = Field(min_length=5, max_length=255)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=1, max_length=128)
+    remember: bool = True
+
+
+class SsoExchangeRequest(BaseModel):
+    ticket: str = Field(min_length=10, max_length=200)
+    app_id: str = Field(min_length=1, max_length=48)
+    client_secret: str = Field(min_length=8, max_length=128)
+
+
+class PrefUpdateRequest(BaseModel):
+    payload: dict = Field(default_factory=dict)
+
+
+class TelemetryLogRequest(BaseModel):
+    app_id: str = Field(min_length=1, max_length=48)
+    client_secret: str = Field(min_length=8, max_length=128)
+    user_id: str | None = None
+    event_type: str = Field(default="ml_predict", max_length=32)
+    model_version: str = Field(default="v1", max_length=64)
+    latency_ms: int = Field(default=0, ge=0, le=120000)
+    cache_hit: bool = False
+    status_code: int = Field(default=200, ge=100, le=599)
+
+
+class AppUpdateRequest(BaseModel):
+    base_url: str | None = None
+    health_url: str | None = None
+    sso_enabled: bool | None = None
+    required_role: str | None = None
+
+
+class UserRoleUpdateRequest(BaseModel):
+    role: str = Field(pattern="^(user|researcher|admin)$")
+    is_active: bool = True
+
+
+# ---------------------------------------------------------------------------
+# Request & Cookie Helpers
+# ---------------------------------------------------------------------------
+
+
+def _is_https(request: Request) -> bool:
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+
+
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        return fwd.split(",")[0].strip()[:64]
+    return (request.client.host if request.client else "0.0.0.0")[:64]
+
+
+def _device_label(request: Request) -> str:
+    ua = (request.headers.get("user-agent") or "Unknown Browser").strip()
+    return ua[:220]
+
+
+def _set_auth_cookies(
+    response: Response,
+    request: Request,
+    access_token: str,
+    refresh_token: str | None = None,
+    remember: bool = True,
+) -> None:
+    secure = _is_https(request)
+    response.set_cookie(
+        key=ACCESS_COOKIE,
+        value=access_token,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        max_age=ACCESS_TOKEN_TTL_SECONDS,
+        path="/",
+    )
+    if refresh_token is not None:
+        response.set_cookie(
+            key=REFRESH_COOKIE,
+            value=refresh_token,
+            httponly=True,
+            secure=secure,
+            samesite="lax",
+            max_age=(REFRESH_TOKEN_TTL_DAYS * 86400) if remember else 86400,
+            path="/",
+        )
+
+
+def _clear_auth_cookies(response: Response) -> None:
+    response.delete_cookie(ACCESS_COOKIE, path="/")
+    response.delete_cookie(REFRESH_COOKIE, path="/")
+
+
+def _as_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _serialize_user(user: User) -> dict:
+    return {
+        "id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "role": user.role,
+        "rpm": ROLE_RPM.get(user.role, 30),
+        "is_active": user.is_active,
+        "created_at": user.created_at.isoformat() if user.created_at else None,
+        "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
+    }
+
+
+def _serialize_app(app_obj: OAuthApp, include_secret: bool = False) -> dict:
+    data = {
+        "app_id": app_obj.app_id,
+        "project_label": app_obj.project_label,
+        "display_name": app_obj.display_name,
+        "description": app_obj.description,
+        "model_info": app_obj.model_info,
+        "base_url": app_obj.base_url,
+        "callback_url": app_obj.callback_url,
+        "health_url": app_obj.health_url,
+        "required_role": app_obj.required_role,
+        "sso_enabled": app_obj.sso_enabled,
+        "sort_order": app_obj.sort_order,
+    }
+    if include_secret:
+        data["client_secret"] = app_obj.client_secret
+    return data
+
+
+def _extract_bearer(request: Request) -> str | None:
+    auth = request.headers.get("Authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return None
+
+
+def _get_current_claims(
+    request: Request,
+    db: Session,
+    access_cookie: str | None,
+) -> dict | None:
+    token = _extract_bearer(request) or access_cookie
+    if not token:
+        return None
+    return verify_access_token(db, token)
+
+
+def _rotate_refresh_session(
+    db: Session,
+    raw_refresh: str,
+    request: Request,
+) -> tuple[User, RefreshSession, str, str, dict] | None:
+    token_hash = hash_opaque_token(raw_refresh)
+    sess = db.execute(
+        select(RefreshSession).where(RefreshSession.token_hash == token_hash)
+    ).scalar_one_or_none()
+
+    if sess is None:
+        return None
+
+    now = utcnow()
+    # Reuse Detection: if a previously-revoked refresh token is replayed, lock entire family!
+    if sess.revoked_at is not None:
+        db.execute(
+            update(RefreshSession)
+            .where(RefreshSession.family_id == sess.family_id, RefreshSession.revoked_at.is_(None))
+            .values(revoked_at=now)
+        )
+        db.commit()
+        enqueue_audit_event(
+            app_id="coreauth-hub",
+            event_type="token_reuse_blocked",
+            user_id=sess.user_id,
+            status_code=401,
+        )
+        return None
+
+    exp = _as_utc(sess.expires_at)
+    if exp is None or now >= exp:
+        sess.revoked_at = now
+        db.commit()
+        return None
+
+    user = db.get(User, sess.user_id)
+    if user is None or not user.is_active:
+        return None
+
+    # Atomic rotation: revoke old token and mint successor in same family
+    sess.revoked_at = now
+    new_raw = generate_opaque_token(32)
+    next_rot = sess.rotation_num + 1
+    new_sess = RefreshSession(
+        id=str(uuid.uuid4()),
+        user_id=user.id,
+        token_hash=hash_opaque_token(new_raw),
+        family_id=sess.family_id,
+        rotation_num=next_rot,
+        device_info=_device_label(request),
+        ip_address=_client_ip(request),
+        expires_at=refresh_expiry(),
+    )
+    db.add(new_sess)
+    db.commit()
+
+    access_jwt, claims = create_access_token(db, user, family_id=new_sess.family_id, rotation_num=next_rot)
+    return user, new_sess, access_jwt, new_raw, claims
+
+
+def require_auth_claims(
+    request: Request,
+    coreauth_access: str | None = Cookie(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    claims = _get_current_claims(request, db, coreauth_access)
+    if not claims:
+        raise HTTPException(status_code=401, detail="Phien dang nhap da het han. Vui long dang nhap lai.")
+    return claims
+
+
+def require_admin_claims(claims: dict = Depends(require_auth_claims)) -> dict:
+    if not has_required_role(str(claims.get("role", "user")), "admin"):
+        raise HTTPException(status_code=403, detail="Chuc nang nay chi danh cho Admin.")
+    return claims
+
+
+def _load_apps_light() -> list[dict]:
+    with SessionLocal() as db:
+        rows = db.execute(select(OAuthApp).order_by(OAuthApp.sort_order.asc())).scalars().all()
+        return [_serialize_app(a, include_secret=False) for a in rows]
+
+
+# ---------------------------------------------------------------------------
+# HTML Pages: Unified Login & AI Portal
+# ---------------------------------------------------------------------------
+
+
+@app.get("/login", response_class=HTMLResponse, include_in_schema=False)
+def login_page(
+    request: Request,
+    coreauth_access: str | None = Cookie(default=None),
+    db: Session = Depends(get_db),
+):
+    claims = _get_current_claims(request, db, coreauth_access)
+    if claims:
+        return RedirectResponse(url="/", status_code=302)
+
+    apps = [_serialize_app(a) for a in db.execute(select(OAuthApp).order_by(OAuthApp.sort_order.asc())).scalars().all()]
+    demo_email = (os.getenv("ADMIN_EMAIL") or "admin@coreauth.local").strip().lower()
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={
+            "apps": apps,
+            "demo_email": demo_email,
+            "show_demo_hint": os.getenv("HIDE_DEMO_HINT", "").lower() != "1",
+        },
+    )
+
+
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+def portal_page(
+    request: Request,
+    coreauth_access: str | None = Cookie(default=None),
+    coreauth_refresh: str | None = Cookie(default=None),
+    db: Session = Depends(get_db),
+):
+    claims = _get_current_claims(request, db, coreauth_access)
+    rotated_cookies = None
+
+    if claims is None and coreauth_refresh:
+        rotated = _rotate_refresh_session(db, coreauth_refresh, request)
+        if rotated:
+            _, _, new_access, new_refresh, claims = rotated
+            rotated_cookies = (new_access, new_refresh)
+
+    if claims is None:
+        return RedirectResponse(url="/login", status_code=302)
+
+    user = db.get(User, claims["sub"])
+    if user is None or not user.is_active:
+        resp = RedirectResponse(url="/login", status_code=302)
+        _clear_auth_cookies(resp)
+        return resp
+
+    apps = [_serialize_app(a) for a in db.execute(select(OAuthApp).order_by(OAuthApp.sort_order.asc())).scalars().all()]
+    resp = templates.TemplateResponse(
+        request=request,
+        name="portal.html",
+        context={
+            "user": _serialize_user(user),
+            "claims": claims,
+            "apps": apps,
+            "issuer": get_issuer(),
+        },
+    )
+    if rotated_cookies:
+        _set_auth_cookies(resp, request, rotated_cookies[0], rotated_cookies[1], remember=True)
+    return resp
+
+
+# ---------------------------------------------------------------------------
+# Standard Discovery & Health Endpoints
+# ---------------------------------------------------------------------------
+
+
+@app.get("/.well-known/jwks.json", tags=["Discovery"])
+def jwks_endpoint(db: Session = Depends(get_db)):
+    doc = get_jwks_document(db)
+    return JSONResponse(
+        content=doc,
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@app.get("/.well-known/openid-configuration", tags=["Discovery"])
+def openid_config():
+    iss = get_issuer()
+    return {
+        "issuer": iss,
+        "jwks_uri": f"{iss}/.well-known/jwks.json",
+        "authorization_endpoint": f"{iss}/login",
+        "token_endpoint": f"{iss}/api/sso/exchange",
+        "id_token_signing_alg_values_supported": ["RS256"],
+    }
+
+
+@app.get("/health", include_in_schema=False)
+def health(db: Session = Depends(get_db)):
+    db.execute(text("SELECT 1"))
+    return {"status": "ok", "service": "coreauth-hub", "database": "connected"}
+
+
+# ---------------------------------------------------------------------------
+# Authentication APIs (Register, Login, Refresh Rotation, Logout, Sessions)
+# ---------------------------------------------------------------------------
+
+
+@app.post("/api/auth/register", tags=["Auth"])
+def register_api(
+    payload: RegisterRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    email = payload.email.strip().lower()
+    if not EMAIL_RE.match(email):
+        raise HTTPException(status_code=400, detail="Dia chi email khong hop le.")
+
+    existing = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="Email nay da duoc dang ky. Hay chuyen sang tab Dang nhap.")
+
+    user = User(
+        id=str(uuid.uuid4()),
+        email=email,
+        password_hash=hash_password(payload.password),
+        full_name=payload.full_name.strip(),
+        role="user",
+        is_active=True,
+        last_login_at=utcnow(),
+    )
+    db.add(user)
+
+    family_id = f"fam_{uuid.uuid4().hex[:10]}"
+    raw_refresh = generate_opaque_token(32)
+    sess = RefreshSession(
+        id=str(uuid.uuid4()),
+        user_id=user.id,
+        token_hash=hash_opaque_token(raw_refresh),
+        family_id=family_id,
+        rotation_num=1,
+        device_info=_device_label(request),
+        ip_address=_client_ip(request),
+        expires_at=refresh_expiry(),
+    )
+    db.add(sess)
+    db.commit()
+
+    access_jwt, claims = create_access_token(db, user, family_id=family_id, rotation_num=1)
+    _set_auth_cookies(response, request, access_jwt, raw_refresh, remember=True)
+    enqueue_audit_event(app_id="coreauth-hub", event_type="register", user_id=user.id, status_code=201)
+
+    return {"ok": True, "user": _serialize_user(user), "claims": claims}
+
+
+@app.post("/api/auth/login", tags=["Auth"])
+def login_api(
+    payload: LoginRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    t0 = time.perf_counter()
+    email = payload.email.strip().lower()
+    rate_key = f"{_client_ip(request)}:{email}"
+    allowed, retry_after = check_login_rate_limit(rate_key)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Ban thu sai qua nhieu lan. Vui long thu lai sau {retry_after} giay.",
+        )
+
+    user = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+    if user is None or not verify_password(payload.password, user.password_hash):
+        record_login_failure(rate_key)
+        raise HTTPException(status_code=401, detail="Email hoac mat khau chua chinh xac.")
+
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="Tai khoan nay dang bi tam khoa boi quan tri vien.")
+
+    clear_login_failures(rate_key)
+    user.last_login_at = utcnow()
+
+    family_id = f"fam_{uuid.uuid4().hex[:10]}"
+    raw_refresh = generate_opaque_token(32)
+    sess = RefreshSession(
+        id=str(uuid.uuid4()),
+        user_id=user.id,
+        token_hash=hash_opaque_token(raw_refresh),
+        family_id=family_id,
+        rotation_num=1,
+        device_info=_device_label(request),
+        ip_address=_client_ip(request),
+        expires_at=refresh_expiry(),
+    )
+    db.add(sess)
+    db.commit()
+
+    access_jwt, claims = create_access_token(db, user, family_id=family_id, rotation_num=1)
+    _set_auth_cookies(response, request, access_jwt, raw_refresh, remember=payload.remember)
+
+    ms = int((time.perf_counter() - t0) * 1000)
+    enqueue_audit_event(app_id="coreauth-hub", event_type="login", user_id=user.id, latency_ms=ms, status_code=200)
+
+    return {
+        "ok": True,
+        "latency_ms": ms,
+        "user": _serialize_user(user),
+        "claims": claims,
+    }
+
+
+@app.post("/api/auth/refresh", tags=["Auth"])
+def refresh_api(
+    request: Request,
+    response: Response,
+    coreauth_refresh: str | None = Cookie(default=None),
+    db: Session = Depends(get_db),
+):
+    if not coreauth_refresh:
+        raise HTTPException(status_code=401, detail="Khong tim thay Refresh Session.")
+
+    rotated = _rotate_refresh_session(db, coreauth_refresh, request)
+    if rotated is None:
+        _clear_auth_cookies(response)
+        raise HTTPException(
+            status_code=401,
+            detail="Refresh token khong hop le hoac da bi thu hoi (Reuse Detection).",
+        )
+
+    user, new_sess, access_jwt, new_raw_refresh, claims = rotated
+    _set_auth_cookies(response, request, access_jwt, new_raw_refresh, remember=True)
+    enqueue_audit_event(app_id="coreauth-hub", event_type="refresh_rotate", user_id=user.id, status_code=200)
+
+    return {
+        "ok": True,
+        "rotation_num": new_sess.rotation_num,
+        "family_id": new_sess.family_id,
+        "claims": claims,
+    }
+
+
+@app.post("/api/auth/logout", tags=["Auth"])
+def logout_api(
+    response: Response,
+    coreauth_refresh: str | None = Cookie(default=None),
+    db: Session = Depends(get_db),
+):
+    if coreauth_refresh:
+        th = hash_opaque_token(coreauth_refresh)
+        sess = db.execute(select(RefreshSession).where(RefreshSession.token_hash == th)).scalar_one_or_none()
+        if sess:
+            db.execute(
+                update(RefreshSession)
+                .where(RefreshSession.family_id == sess.family_id, RefreshSession.revoked_at.is_(None))
+                .values(revoked_at=utcnow())
+            )
+            db.commit()
+    _clear_auth_cookies(response)
+    return {"ok": True}
+
+
+@app.get("/api/auth/me", tags=["Auth"])
+def me_api(
+    request: Request,
+    coreauth_access: str | None = Cookie(default=None),
+    db: Session = Depends(get_db),
+):
+    t0 = time.perf_counter()
+    claims = _get_current_claims(request, db, coreauth_access)
+    verify_ms = round((time.perf_counter() - t0) * 1000, 3)
+    if not claims:
+        return {"authenticated": False, "user": None, "claims": None}
+    user = db.get(User, claims["sub"])
+    if not user:
+        return {"authenticated": False, "user": None, "claims": None}
+    key_info = ensure_signing_keys(db)
+    return {
+        "authenticated": True,
+        "verify_ms": verify_ms,
+        "kid": key_info["kid"],
+        "alg": "RS256",
+        "user": _serialize_user(user),
+        "claims": claims,
+    }
+
+
+@app.get("/api/auth/sessions", tags=["Auth"])
+def list_sessions_api(
+    claims: dict = Depends(require_auth_claims),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.execute(
+            select(RefreshSession)
+            .where(RefreshSession.user_id == claims["sub"])
+            .order_by(RefreshSession.created_at.desc())
+            .limit(20)
+        )
+        .scalars()
+        .all()
+    )
+    current_fam = claims.get("fam")
+    return {
+        "sessions": [
+            {
+                "id": s.id,
+                "family_id": s.family_id,
+                "rotation_num": s.rotation_num,
+                "device_info": s.device_info,
+                "ip_address": s.ip_address,
+                "is_current_family": s.family_id == current_fam,
+                "active": s.revoked_at is None and (_as_utc(s.expires_at) or utcnow()) > utcnow(),
+                "created_at": s.created_at.isoformat() if s.created_at else None,
+                "expires_at": s.expires_at.isoformat() if s.expires_at else None,
+                "revoked_at": s.revoked_at.isoformat() if s.revoked_at else None,
+            }
+            for s in rows
+        ]
+    }
+
+
+@app.delete("/api/auth/sessions/{session_id}", tags=["Auth"])
+def revoke_session_api(
+    session_id: str,
+    claims: dict = Depends(require_auth_claims),
+    db: Session = Depends(get_db),
+):
+    sess = db.get(RefreshSession, session_id)
+    if sess is None or (sess.user_id != claims["sub"] and not has_required_role(claims.get("role", ""), "admin")):
+        raise HTTPException(status_code=404, detail="Khong tim thay phien dang nhap.")
+
+    db.execute(
+        update(RefreshSession)
+        .where(RefreshSession.family_id == sess.family_id, RefreshSession.revoked_at.is_(None))
+        .values(revoked_at=utcnow())
+    )
+    db.commit()
+    return {"ok": True, "revoked_family": sess.family_id}
+
+
+# ---------------------------------------------------------------------------
+# Cross-Domain SSO (One-Time Ticket Mint & Server-to-Server RS256 Exchange)
+# ---------------------------------------------------------------------------
+
+
+@app.post("/api/sso/launch/{app_id}", tags=["SSO"])
+def sso_launch_api(
+    app_id: str,
+    test_ticket: bool = Query(default=False),
+    claims: dict = Depends(require_auth_claims),
+    db: Session = Depends(get_db),
+):
+    t0 = time.perf_counter()
+    target = db.get(OAuthApp, app_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Khong tim thay du an AI nay.")
+
+    if not has_required_role(str(claims.get("role", "user")), target.required_role):
+        raise HTTPException(status_code=403, detail=f"Du an nay yeu cau quyen {target.required_role}.")
+
+    raw_ticket = generate_opaque_token(24)
+    ticket_row = SsoTicket(
+        ticket_hash=hash_opaque_token(raw_ticket),
+        user_id=claims["sub"],
+        app_id=target.app_id,
+        family_id=str(claims.get("fam") or "fam_direct"),
+        expires_at=ticket_expiry(),
+    )
+    db.add(ticket_row)
+    db.commit()
+
+    ms = int((time.perf_counter() - t0) * 1000)
+    enqueue_audit_event(
+        app_id=target.app_id,
+        event_type="sso_launch",
+        user_id=claims["sub"],
+        model_version=target.model_info,
+        latency_ms=ms,
+        status_code=200,
+    )
+
+    use_callback = target.sso_enabled and not test_ticket
+    launch_url = f"{target.callback_url}?ticket={raw_ticket}" if use_callback else target.base_url
+
+    return {
+        "ok": True,
+        "app_id": target.app_id,
+        "display_name": target.display_name,
+        "sso_enabled": target.sso_enabled,
+        "mode": "sso_callback" if use_callback else "direct_with_ticket",
+        "launch_url": launch_url,
+        "callback_preview": f"{target.callback_url}?ticket={raw_ticket[:10]}...",
+        "ticket_ttl_sec": SSO_TICKET_TTL_SECONDS,
+        "mint_ms": ms,
+    }
+
+
+@app.post("/api/sso/exchange", tags=["SSO"])
+def sso_exchange_api(
+    payload: SsoExchangeRequest,
+    db: Session = Depends(get_db),
+):
+    t0 = time.perf_counter()
+    app_obj = db.get(OAuthApp, payload.app_id)
+    if app_obj is None or not constant_time_equals(app_obj.client_secret, payload.client_secret):
+        raise HTTPException(status_code=401, detail="Thong tin ung dung hoac client_secret khong dung.")
+
+    t_hash = hash_opaque_token(payload.ticket)
+    ticket_row = db.get(SsoTicket, t_hash)
+    if ticket_row is None or ticket_row.app_id != app_obj.app_id:
+        raise HTTPException(status_code=401, detail="SSO ticket khong hop le.")
+
+    now = utcnow()
+    if ticket_row.used_at is not None:
+        raise HTTPException(status_code=401, detail="SSO ticket nay da duoc su dung (chong phat lai).")
+
+    exp = _as_utc(ticket_row.expires_at)
+    if exp is None or now >= exp:
+        raise HTTPException(status_code=401, detail="SSO ticket da het han (30 giay).")
+
+    user = db.get(User, ticket_row.user_id)
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=403, detail="Tai khoan khong con hoat dong.")
+
+    # Atomic one-time consumption
+    ticket_row.used_at = now
+    db.commit()
+
+    access_jwt, claims = create_access_token(
+        db,
+        user,
+        family_id=ticket_row.family_id,
+        audience=app_obj.app_id,
+    )
+    ms = int((time.perf_counter() - t0) * 1000)
+    enqueue_audit_event(
+        app_id=app_obj.app_id,
+        event_type="sso_exchange",
+        user_id=user.id,
+        latency_ms=ms,
+        status_code=200,
+    )
+    return {
+        "access_token": access_jwt,
+        "token_type": "Bearer",
+        "expires_in": ACCESS_TOKEN_TTL_SECONDS,
+        "user": _serialize_user(user),
+        "claims": claims,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Smart Pre-Wake Orchestrator (Zero DB Connection Held During HTTP Pings!)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/apps/status", tags=["Pre-Wake"])
+def apps_status_api():
+    apps = _load_apps_light()
+    statuses = {s["app_id"]: s for s in get_statuses([a["app_id"] for a in apps])}
+    return {
+        "apps": [
+            {
+                **a,
+                "runtime": statuses.get(a["app_id"]),
+            }
+            for a in apps
+        ]
+    }
+
+
+@app.post("/api/apps/prewake", tags=["Pre-Wake"])
+def apps_prewake_api(force: bool = Query(default=False)):
+    # Read lightweight metadata and close DB BEFORE firing outbound HTTP wake pings!
+    apps = _load_apps_light()
+    statuses = {s["app_id"]: s for s in trigger_prewake(apps, force=force)}
+    return {
+        "ok": True,
+        "triggered": len(apps),
+        "apps": [{**a, "runtime": statuses.get(a["app_id"])} for a in apps],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Cross-Project User Preferences Sync (PostgreSQL auth.user_project_prefs)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/prefs", tags=["Preferences"])
+def list_prefs_api(
+    claims: dict = Depends(require_auth_claims),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.execute(select(UserProjectPref).where(UserProjectPref.user_id == claims["sub"]))
+        .scalars()
+        .all()
+    )
+    out = {}
+    for r in rows:
+        try:
+            parsed = json.loads(r.payload_json or "{}")
+        except Exception:
+            parsed = {}
+        out[r.app_id] = {
+            "payload": parsed,
+            "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+        }
+    return {"prefs": out}
+
+
+@app.put("/api/prefs/{app_id}", tags=["Preferences"])
+def save_pref_api(
+    app_id: str,
+    body: PrefUpdateRequest,
+    claims: dict = Depends(require_auth_claims),
+    db: Session = Depends(get_db),
+):
+    if db.get(OAuthApp, app_id) is None:
+        raise HTTPException(status_code=404, detail="Khong tim thay du an.")
+
+    raw = json.dumps(body.payload, ensure_ascii=False)
+    if len(raw) > 65536:
+        raise HTTPException(status_code=400, detail="Du lieu dong bo vuot qua 64 KB.")
+
+    row = db.get(UserProjectPref, (claims["sub"], app_id))
+    now = utcnow()
+    if row is None:
+        row = UserProjectPref(
+            user_id=claims["sub"],
+            app_id=app_id,
+            payload_json=raw,
+            updated_at=now,
+        )
+        db.add(row)
+    else:
+        row.payload_json = raw
+        row.updated_at = now
+    db.commit()
+    return {"ok": True, "app_id": app_id, "updated_at": now.isoformat()}
+
+
+# ---------------------------------------------------------------------------
+# Batched ML Telemetry Ingestion & Admin Control Center
+# ---------------------------------------------------------------------------
+
+
+@app.post("/api/telemetry/log", tags=["Telemetry"])
+def ingest_telemetry_api(payload: TelemetryLogRequest):
+    # Verify app_secret quickly and close DB before enqueueing in RAM buffer
+    with SessionLocal() as db:
+        app_obj = db.get(OAuthApp, payload.app_id)
+        if app_obj is None or not constant_time_equals(app_obj.client_secret, payload.client_secret):
+            raise HTTPException(status_code=401, detail="App secret khong hop le.")
+
+    enqueue_audit_event(
+        app_id=payload.app_id,
+        event_type=payload.event_type,
+        user_id=payload.user_id,
+        model_version=payload.model_version,
+        latency_ms=payload.latency_ms,
+        cache_hit=payload.cache_hit,
+        status_code=payload.status_code,
+    )
+    return {"queued": True}
+
+
+@app.get("/api/admin/overview", tags=["Admin"])
+def admin_overview_api(
+    claims: dict = Depends(require_auth_claims),
+    db: Session = Depends(get_db),
+):
+    is_admin = has_required_role(str(claims.get("role", "user")), "admin")
+    is_researcher = has_required_role(str(claims.get("role", "user")), "researcher")
+    if not is_researcher:
+        raise HTTPException(status_code=403, detail="Can quyen Researcher hoac Admin de xem thong ke.")
+
+    total_users = db.execute(select(func.count(User.id))).scalar() or 0
+    active_sessions = (
+        db.execute(
+            select(func.count(RefreshSession.id)).where(
+                RefreshSession.revoked_at.is_(None),
+                RefreshSession.expires_at > utcnow(),
+            )
+        ).scalar()
+        or 0
+    )
+    total_events = db.execute(select(func.count(InferenceAuditLog.id))).scalar() or 0
+    avg_latency = db.execute(select(func.avg(InferenceAuditLog.latency_ms))).scalar() or 0.0
+
+    recent_logs = (
+        db.execute(select(InferenceAuditLog).order_by(InferenceAuditLog.id.desc()).limit(18))
+        .scalars()
+        .all()
+    )
+    apps = db.execute(select(OAuthApp).order_by(OAuthApp.sort_order.asc())).scalars().all()
+    users = (
+        db.execute(select(User).order_by(User.created_at.desc()).limit(30)).scalars().all()
+        if is_admin
+        else []
+    )
+
+    return {
+        "is_admin": is_admin,
+        "summary": {
+            "total_users": int(total_users),
+            "active_sessions": int(active_sessions),
+            "total_events": int(total_events),
+            "avg_latency_ms": round(float(avg_latency), 1),
+        },
+        "apps": [_serialize_app(a, include_secret=is_admin) for a in apps],
+        "users": [_serialize_user(u) for u in users],
+        "recent_logs": [
+            {
+                "id": r.id,
+                "app_id": r.app_id,
+                "event_type": r.event_type,
+                "model_version": r.model_version,
+                "latency_ms": r.latency_ms,
+                "cache_hit": r.cache_hit,
+                "status_code": r.status_code,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in recent_logs
+        ],
+    }
+
+
+@app.patch("/api/admin/apps/{app_id}", tags=["Admin"])
+def admin_update_app_api(
+    app_id: str,
+    body: AppUpdateRequest,
+    _admin: dict = Depends(require_admin_claims),
+    db: Session = Depends(get_db),
+):
+    app_obj = db.get(OAuthApp, app_id)
+    if app_obj is None:
+        raise HTTPException(status_code=404, detail="Khong tim thay du an.")
+
+    if body.base_url:
+        clean_base = body.base_url.strip().rstrip("/")
+        app_obj.base_url = clean_base
+        app_obj.callback_url = f"{clean_base}/auth/callback"
+    if body.health_url:
+        app_obj.health_url = body.health_url.strip()
+    if body.sso_enabled is not None:
+        app_obj.sso_enabled = body.sso_enabled
+    if body.required_role in ROLE_RANK:
+        app_obj.required_role = body.required_role
+
+    db.commit()
+    return {"ok": True, "app": _serialize_app(app_obj, include_secret=True)}
+
+
+@app.patch("/api/admin/users/{user_id}", tags=["Admin"])
+def admin_update_user_api(
+    user_id: str,
+    body: UserRoleUpdateRequest,
+    admin_claims: dict = Depends(require_admin_claims),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Khong tim thay nguoi dung.")
+    if target.id == admin_claims["sub"] and (not body.is_active or body.role != "admin"):
+        raise HTTPException(status_code=400, detail="Khong the tu ha quyen hoac tu khoa tai khoan Admin dang dung.")
+
+    target.role = body.role
+    target.is_active = body.is_active
+    if not body.is_active:
+        db.execute(
+            update(RefreshSession)
+            .where(RefreshSession.user_id == target.id, RefreshSession.revoked_at.is_(None))
+            .values(revoked_at=utcnow())
+        )
+    db.commit()
+    return {"ok": True, "user": _serialize_user(target)}
