@@ -5,15 +5,15 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import OAuthApp, User
+from app.models import HubProfile, OAuthApp, User
 from app.security import hash_password
 
 DEFAULT_APPS = [
     {
         "app_id": "iris",
-        "project_label": "Dự án 1",
+        "project_label": "Dự án 1 · DA1",
         "display_name": "Iris Classifier API",
-        "description": "Phân loại 3 loài hoa Iris bằng mô hình học máy FastAPI kèm chuẩn hóa đặc trưng và phản hồi siêu tốc.",
+        "description": "Phân loại 3 loài hoa Iris (Setosa, Versicolor, Virginica) bằng mô hình học máy FastAPI độc lập với chuẩn hóa đặc trưng và độ trễ siêu thấp.",
         "model_info": "Scikit-Learn · FastAPI",
         "base_url": os.getenv("APP_URL_IRIS", "https://iris-fastapi-qouo.onrender.com").rstrip("/"),
         "health_path": "/health",
@@ -22,10 +22,10 @@ DEFAULT_APPS = [
     },
     {
         "app_id": "breast-cancer",
-        "project_label": "Dự án 2",
+        "project_label": "Dự án 2 · DA2",
         "display_name": "Breast Cancer SVM API",
-        "description": "Chẩn đoán hỗ trợ ung thư vú bằng Support Vector Machine (SVM) tối ưu đường biên phân loại và độ tin cậy.",
-        "model_info": "SVM Classifier · FastAPI",
+        "description": "Hỗ trợ chẩn đoán khối u lành tính / ác tính từ 30 đặc trưng tế bào Wisconsin bằng mô hình SVM nhân RBF (breast-cancer-svm-rbf v1.0.0).",
+        "model_info": "SVM RBF v1.0.0 · 30 Features",
         "base_url": os.getenv("APP_URL_CANCER", "https://breast-cancer-svm-api-nsqn.onrender.com").rstrip("/"),
         "health_path": "/health",
         "required_role": "user",
@@ -33,10 +33,10 @@ DEFAULT_APPS = [
     },
     {
         "app_id": "air-quality",
-        "project_label": "Dự án 3",
+        "project_label": "Dự án 3 · DA3",
         "display_name": "Air Quality Forecast Platform",
-        "description": "Nền tảng dự báo chỉ số chất lượng không khí AQI/PM2.5 đa trạm, phân tích xu hướng và cảnh báo sớm.",
-        "model_info": "AQI Forecast ML · FastAPI",
+        "description": "Nền tảng dự báo chỉ số PM2.5 / AQI cho 12 trạm quan trắc bằng RandomForest Ensemble (rf-ensemble-v1 · R² = 0.9491 · MAE = 11.21).",
+        "model_info": "RF Ensemble · R2 = 0.9491",
         "base_url": os.getenv("APP_URL_AQI", "https://air-quality-forecast-platform-di2t.onrender.com").rstrip("/"),
         "health_path": "/health",
         "required_role": "user",
@@ -44,9 +44,9 @@ DEFAULT_APPS = [
     },
     {
         "app_id": "moviematch",
-        "project_label": "Dự án 4",
+        "project_label": "Dự án 4 · DA4",
         "display_name": "MovieMatch Studio v2.1",
-        "description": "Hệ thống gợi ý 9.742 phim MovieLens (Adjusted Cosine), Trộn gu AI, So sánh DNA, Poster & Backdrop chuẩn Netflix.",
+        "description": "Hệ gợi ý 9.742 phim MovieLens (Item-Item Adjusted Cosine + Significance Weighting), Trộn gu AI, So sánh DNA và giao diện Poster & Backdrop chuẩn Netflix.",
         "model_info": "Item-Item CF · PostgreSQL",
         "base_url": os.getenv("APP_URL_MOVIEMATCH", "https://moviematch-api-ystu.onrender.com").rstrip("/"),
         "health_path": "/health",
@@ -57,12 +57,12 @@ DEFAULT_APPS = [
 
 
 def seed_initial_data(db: Session) -> None:
-    # 1. Seed default Admin account if users table is empty (never overwrites existing users)
+    # 1. Seed default Admin account if users table is empty
     existing_any = db.execute(select(User.id).limit(1)).first()
     if existing_any is None:
         admin_email = (os.getenv("ADMIN_EMAIL") or "admin@coreauth.local").strip().lower()
         admin_pass = (os.getenv("ADMIN_PASSWORD") or "Admin@2026!").strip()
-        admin_name = (os.getenv("ADMIN_NAME") or "Quản trị viên AI Suite").strip()
+        admin_name = (os.getenv("ADMIN_NAME") or "Phạm Cường").strip()
         db.add(
             User(
                 id=str(uuid.uuid4()),
@@ -75,7 +75,32 @@ def seed_initial_data(db: Session) -> None:
         )
         db.commit()
 
-    # 2. Seed the 4 ML Render projects if missing
+    # 2. Seed editable About Me / Personal Portfolio profile (never overwrites user edits)
+    if db.get(HubProfile, "default") is None:
+        db.add(
+            HubProfile(
+                id="default",
+                owner_name=os.getenv("OWNER_NAME", "Phạm Cường").strip(),
+                headline=os.getenv(
+                    "OWNER_HEADLINE",
+                    "AI / Machine Learning & Full-Stack FastAPI Engineer — Kiến trúc Microservices ML mô-đun hóa",
+                ).strip(),
+                bio=os.getenv(
+                    "OWNER_BIO",
+                    "Mình thiết kế và triển khai hệ sinh thái 4 ứng dụng Học máy độc lập (DA1 → DA4) được kết nối qua Cổng Trung Tâm CoreAuth AI. Toàn bộ các mô hình ML được huấn luyện, đóng gói và vận hành theo hướng mô-đun độc lập, tối ưu tài nguyên trên cloud miễn phí với hệ thống xác thực tập trung RS256/JWKS, các mô-đun cơ sở dữ liệu tách biệt theo nhu cầu, bộ nhớ đệm LRU thông minh và cơ chế đánh thức song song Smart Pre-Wake.",
+                ).strip(),
+                organization=os.getenv("OWNER_ORG", "AI & Data Science Portfolio · 4 Production ML Projects").strip(),
+                contact_email=os.getenv("ADMIN_EMAIL", "cp20063010@gmail.com").strip(),
+                github_url=os.getenv("OWNER_GITHUB", "https://github.com/cp20063010-sudo").strip(),
+                skills_csv=os.getenv(
+                    "OWNER_SKILLS",
+                    "Python,FastAPI,Scikit-Learn,SVM & Ensemble,Recommender Systems,PostgreSQL,RS256 SSO / JWKS,Modular Architecture,Render Cloud",
+                ).strip(),
+            )
+        )
+        db.commit()
+
+    # 3. Seed or gently refresh metadata of the 4 ML Render projects
     changed = False
     for spec in DEFAULT_APPS:
         existing_app = db.get(OAuthApp, spec["app_id"])

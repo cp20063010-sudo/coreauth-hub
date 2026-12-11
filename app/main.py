@@ -1,8 +1,11 @@
+import asyncio
 import json
 import os
 import re
+import threading
 import time
 import uuid
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,7 +21,12 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal, get_db, init_db
+from app.db_modules.auth_db import get_auth_db_status
+from app.db_modules.moviematch_db import get_moviematch_db_status
+from app.db_modules.telemetry_db import get_telemetry_db_status
+from app.ml_modules.registry import get_gateway_summary, get_ml_module, list_ml_modules
 from app.models import (
+    HubProfile,
     InferenceAuditLog,
     OAuthApp,
     RefreshSession,
@@ -59,6 +67,9 @@ ACCESS_COOKIE = "coreauth_access"
 REFRESH_COOKIE = "coreauth_refresh"
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
+_GW_RATE_LOCK = threading.Lock()
+_GW_RATE_BUCKETS: defaultdict[str, deque[float]] = defaultdict(deque)
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -74,12 +85,13 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="CoreAuth AI · Centralized SSO Hub",
+    title="CoreAuth AI · Central ML Portfolio, Modular Gateway & SSO Hub",
     description=(
-        "He thong xac thuc danh tinh tap trung RS256/JWKS, One-Time Cross-Domain SSO Ticket, "
-        "Smart Pre-Wake Render Free, dong bo du lieu da du an va giam sat hieu nang mo hinh ML."
+        "Ung dung trung tam gioi thieu ban than & 4 du an ML mo-dun hoa (DA1-DA4), "
+        "tich hop he thong xac thuc tap trung RS256/JWKS, One-Time Cross-Domain SSO, "
+        "cac mo-dun CSDL doc lap, ML Gateway LRU Cache + Coalescing + Circuit Breaker va Smart Pre-Wake."
     ),
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
@@ -153,8 +165,23 @@ class UserRoleUpdateRequest(BaseModel):
     is_active: bool = True
 
 
+class ProfileUpdateRequest(BaseModel):
+    owner_name: str = Field(min_length=2, max_length=120)
+    headline: str = Field(min_length=4, max_length=220)
+    bio: str = Field(min_length=10, max_length=2000)
+    organization: str = Field(default="", max_length=160)
+    contact_email: str = Field(default="", max_length=180)
+    github_url: str = Field(default="", max_length=240)
+    skills_csv: str = Field(default="", max_length=500)
+
+
+class GatewayInvokeRequest(BaseModel):
+    payload: dict = Field(default_factory=dict)
+    bypass_cache: bool = False
+
+
 # ---------------------------------------------------------------------------
-# Request & Cookie Helpers
+# Request, Rate-Limit & Cookie Helpers
 # ---------------------------------------------------------------------------
 
 
@@ -172,6 +199,18 @@ def _client_ip(request: Request) -> str:
 def _device_label(request: Request) -> str:
     ua = (request.headers.get("user-agent") or "Unknown Browser").strip()
     return ua[:220]
+
+
+def _check_gateway_rate(identity_key: str, limit_rpm: int) -> bool:
+    now = time.time()
+    with _GW_RATE_LOCK:
+        q = _GW_RATE_BUCKETS[identity_key]
+        while q and (now - q[0]) > 60.0:
+            q.popleft()
+        if len(q) >= limit_rpm:
+            return False
+        q.append(now)
+        return True
 
 
 def _set_auth_cookies(
@@ -229,6 +268,32 @@ def _serialize_user(user: User) -> dict:
     }
 
 
+def _serialize_profile(prof: HubProfile | None) -> dict:
+    if prof is None:
+        return {
+            "owner_name": "Phạm Cường",
+            "headline": "AI / Machine Learning & Full-Stack FastAPI Engineer",
+            "bio": "Hệ sinh thái 4 dự án Học máy mô-đun hóa (DA1–DA4) kết nối qua CoreAuth AI.",
+            "organization": "AI & Data Science Portfolio",
+            "contact_email": "cp20063010@gmail.com",
+            "github_url": "https://github.com/cp20063010-sudo",
+            "skills": ["Python", "FastAPI", "Scikit-Learn", "PostgreSQL", "RS256 SSO"],
+            "skills_csv": "Python,FastAPI,Scikit-Learn,PostgreSQL,RS256 SSO",
+        }
+    skills = [s.strip() for s in (prof.skills_csv or "").split(",") if s.strip()]
+    return {
+        "owner_name": prof.owner_name,
+        "headline": prof.headline,
+        "bio": prof.bio,
+        "organization": prof.organization,
+        "contact_email": prof.contact_email,
+        "github_url": prof.github_url,
+        "skills": skills,
+        "skills_csv": prof.skills_csv,
+        "updated_at": prof.updated_at.isoformat() if prof.updated_at else None,
+    }
+
+
 def _serialize_app(app_obj: OAuthApp, include_secret: bool = False) -> dict:
     data = {
         "app_id": app_obj.app_id,
@@ -237,6 +302,7 @@ def _serialize_app(app_obj: OAuthApp, include_secret: bool = False) -> dict:
         "description": app_obj.description,
         "model_info": app_obj.model_info,
         "base_url": app_obj.base_url,
+        "docs_url": f"{app_obj.base_url}/docs",
         "callback_url": app_obj.callback_url,
         "health_url": app_obj.health_url,
         "required_role": app_obj.required_role,
@@ -280,7 +346,6 @@ def _rotate_refresh_session(
         return None
 
     now = utcnow()
-    # Reuse Detection: if a previously-revoked refresh token is replayed, lock entire family!
     if sess.revoked_at is not None:
         db.execute(
             update(RefreshSession)
@@ -306,7 +371,6 @@ def _rotate_refresh_session(
     if user is None or not user.is_active:
         return None
 
-    # Atomic rotation: revoke old token and mint successor in same family
     sess.revoked_at = now
     new_raw = generate_opaque_token(32)
     next_rot = sess.rotation_num + 1
@@ -351,7 +415,7 @@ def _load_apps_light() -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# HTML Pages: Unified Login & AI Portal
+# HTML Pages: Public Central Portfolio & AI Hub (/) + Unified SSO Login (/login)
 # ---------------------------------------------------------------------------
 
 
@@ -379,7 +443,7 @@ def login_page(
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-def portal_page(
+def central_hub_page(
     request: Request,
     coreauth_access: str | None = Cookie(default=None),
     coreauth_refresh: str | None = Cookie(default=None),
@@ -394,29 +458,155 @@ def portal_page(
             _, _, new_access, new_refresh, claims = rotated
             rotated_cookies = (new_access, new_refresh)
 
-    if claims is None:
-        return RedirectResponse(url="/login", status_code=302)
-
-    user = db.get(User, claims["sub"])
-    if user is None or not user.is_active:
-        resp = RedirectResponse(url="/login", status_code=302)
-        _clear_auth_cookies(resp)
-        return resp
+    user_data = None
+    if claims is not None:
+        user_obj = db.get(User, claims["sub"])
+        if user_obj and user_obj.is_active:
+            user_data = _serialize_user(user_obj)
+        else:
+            claims = None
 
     apps = [_serialize_app(a) for a in db.execute(select(OAuthApp).order_by(OAuthApp.sort_order.asc())).scalars().all()]
+    profile = _serialize_profile(db.get(HubProfile, "default"))
+    modules = list_ml_modules()
+
     resp = templates.TemplateResponse(
         request=request,
         name="portal.html",
         context={
-            "user": _serialize_user(user),
+            "user": user_data,
+            "authenticated": user_data is not None,
             "claims": claims,
+            "profile": profile,
             "apps": apps,
+            "modules": modules,
             "issuer": get_issuer(),
         },
     )
     if rotated_cookies:
         _set_auth_cookies(resp, request, rotated_cookies[0], rotated_cookies[1], remember=True)
     return resp
+
+
+# ---------------------------------------------------------------------------
+# Public Portfolio Profile & Modular ML Gateway / Architecture APIs
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/profile", tags=["Portfolio"])
+def get_profile_api(db: Session = Depends(get_db)):
+    return {"profile": _serialize_profile(db.get(HubProfile, "default"))}
+
+
+@app.put("/api/profile", tags=["Portfolio"])
+def update_profile_api(
+    body: ProfileUpdateRequest,
+    _admin: dict = Depends(require_admin_claims),
+    db: Session = Depends(get_db),
+):
+    prof = db.get(HubProfile, "default")
+    now = utcnow()
+    if prof is None:
+        prof = HubProfile(
+            id="default",
+            owner_name=body.owner_name.strip(),
+            headline=body.headline.strip(),
+            bio=body.bio.strip(),
+            organization=body.organization.strip(),
+            contact_email=body.contact_email.strip(),
+            github_url=body.github_url.strip(),
+            skills_csv=body.skills_csv.strip(),
+            updated_at=now,
+        )
+        db.add(prof)
+    else:
+        prof.owner_name = body.owner_name.strip()
+        prof.headline = body.headline.strip()
+        prof.bio = body.bio.strip()
+        prof.organization = body.organization.strip()
+        prof.contact_email = body.contact_email.strip()
+        prof.github_url = body.github_url.strip()
+        prof.skills_csv = body.skills_csv.strip()
+        prof.updated_at = now
+    db.commit()
+    return {"ok": True, "profile": _serialize_profile(prof)}
+
+
+@app.get("/api/modules", tags=["Modular ML Gateway"])
+def list_modules_api():
+    return {
+        "gateway": get_gateway_summary(),
+        "modules": list_ml_modules(),
+    }
+
+
+@app.post("/api/gateway/{module_id}/invoke", tags=["Modular ML Gateway"])
+async def gateway_invoke_api(
+    module_id: str,
+    body: GatewayInvokeRequest,
+    request: Request,
+    coreauth_access: str | None = Cookie(default=None),
+):
+    mod = get_ml_module(module_id)
+    if mod is None:
+        raise HTTPException(status_code=404, detail=f"Khong tim thay ML module '{module_id}'.")
+
+    # Verify optional RS256 token cleanly in RAM (<1 ms) and release DB before ML I/O!
+    user_id = None
+    role = "guest"
+    limit_rpm = 20
+    token = _extract_bearer(request) or coreauth_access
+    if token:
+        with SessionLocal() as db:
+            claims = verify_access_token(db, token)
+        if claims:
+            user_id = str(claims.get("sub"))
+            role = str(claims.get("role", "user"))
+            limit_rpm = int(claims.get("rpm", ROLE_RPM.get(role, 30)))
+
+    rate_key = user_id or f"ip:{_client_ip(request)}"
+    if not _check_gateway_rate(rate_key, limit_rpm):
+        raise HTTPException(
+            status_code=429,
+            detail=f"Vuot han muc goi ML Gateway ({limit_rpm} req/phut cho vai tro {role}).",
+        )
+
+    # Offload upstream HTTP + LRU cache + single-flight coalescing off async event loop (0 DB conn held!)
+    result = await asyncio.to_thread(
+        mod.invoke,
+        body.payload,
+        user_id=user_id,
+        bypass_cache=body.bypass_cache,
+    )
+    result["caller_role"] = role
+    result["rate_limit_rpm"] = limit_rpm
+    return result
+
+
+@app.get("/api/architecture/live", tags=["Modular ML Gateway"])
+def architecture_live_api():
+    apps = _load_apps_light()
+    prewake_map = {s["app_id"]: s for s in get_statuses([a["app_id"] for a in apps])}
+    ml_mods = list_ml_modules()
+    for m in ml_mods:
+        m["runtime"] = prewake_map.get(m["module_id"])
+
+    db_mods = [
+        get_auth_db_status(),
+        get_telemetry_db_status(),
+        get_moviematch_db_status(),
+    ]
+    return {
+        "gateway": get_gateway_summary(),
+        "ml_modules": ml_mods,
+        "db_modules": db_mods,
+        "security": {
+            "signing_alg": "RS256 (RSA-2048 JWKS)",
+            "password_hash": "Argon2id",
+            "session_strategy": "Refresh Token Rotation + Family Reuse Detection",
+            "cross_domain_sso": "One-Time SHA-256 Ticket (30s TTL) -> First-Party Cookie",
+        },
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -448,7 +638,7 @@ def openid_config():
 @app.get("/health", include_in_schema=False)
 def health(db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
-    return {"status": "ok", "service": "coreauth-hub", "database": "connected"}
+    return {"status": "ok", "service": "coreauth-hub", "version": "2.0.0", "database": "connected"}
 
 
 # ---------------------------------------------------------------------------
@@ -774,7 +964,6 @@ def sso_exchange_api(
     if user is None or not user.is_active:
         raise HTTPException(status_code=403, detail="Tai khoan khong con hoat dong.")
 
-    # Atomic one-time consumption
     ticket_row.used_at = now
     db.commit()
 
@@ -823,7 +1012,6 @@ def apps_status_api():
 
 @app.post("/api/apps/prewake", tags=["Pre-Wake"])
 def apps_prewake_api(force: bool = Query(default=False)):
-    # Read lightweight metadata and close DB BEFORE firing outbound HTTP wake pings!
     apps = _load_apps_light()
     statuses = {s["app_id"]: s for s in trigger_prewake(apps, force=force)}
     return {
@@ -899,7 +1087,6 @@ def save_pref_api(
 
 @app.post("/api/telemetry/log", tags=["Telemetry"])
 def ingest_telemetry_api(payload: TelemetryLogRequest):
-    # Verify app_secret quickly and close DB before enqueueing in RAM buffer
     with SessionLocal() as db:
         app_obj = db.get(OAuthApp, payload.app_id)
         if app_obj is None or not constant_time_equals(app_obj.client_secret, payload.client_secret):
@@ -941,7 +1128,7 @@ def admin_overview_api(
     avg_latency = db.execute(select(func.avg(InferenceAuditLog.latency_ms))).scalar() or 0.0
 
     recent_logs = (
-        db.execute(select(InferenceAuditLog).order_by(InferenceAuditLog.id.desc()).limit(18))
+        db.execute(select(InferenceAuditLog).order_by(InferenceAuditLog.id.desc()).limit(20))
         .scalars()
         .all()
     )
@@ -951,6 +1138,7 @@ def admin_overview_api(
         if is_admin
         else []
     )
+    profile = _serialize_profile(db.get(HubProfile, "default"))
 
     return {
         "is_admin": is_admin,
@@ -960,6 +1148,7 @@ def admin_overview_api(
             "total_events": int(total_events),
             "avg_latency_ms": round(float(avg_latency), 1),
         },
+        "profile": profile,
         "apps": [_serialize_app(a, include_secret=is_admin) for a in apps],
         "users": [_serialize_user(u) for u in users],
         "recent_logs": [

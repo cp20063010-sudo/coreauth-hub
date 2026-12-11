@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{% block title %}CoreAuth AI — Cổng Xác Thực Tập Trung &amp; Điều Phối ML{% endblock %}</title>
+  <title>{% block title %}CoreAuth AI — Trung Tâm 4 Dự Án Học Máy &amp; Xác Thực Tập Trung{% endblock %}</title>
   <meta
     name="description"
-    content="CoreAuth AI: Hệ thống xác thực tập trung RS256/JWKS, One-Time Cross-Domain SSO, Smart Pre-Wake Render Free và tối ưu luồng 4 dự án Machine Learning."
+    content="Ứng dụng trung tâm giới thiệu bản thân và 4 dự án học máy mô-đun hóa (DA1-DA4), tối ưu luồng ML-DB-Server-UI và xác thực danh tính tập trung RS256/JWKS."
   />
   <link
     rel="icon"
@@ -29,8 +29,8 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=1" />
-  <script src="{{ url_for('static', path='/app.js') }}?v=1" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=2" />
+  <script src="{{ url_for('static', path='/app.js') }}?v=2" defer></script>
 </head>
 <body data-page="{% block page_id %}login{% endblock %}">
   {% block body %}{% endblock %}

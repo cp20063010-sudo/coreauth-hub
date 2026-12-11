@@ -135,3 +135,18 @@ class InferenceAuditLog(Base):
     cache_hit: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     status_code: Mapped[int] = mapped_column(Integer, default=200, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class HubProfile(Base):
+    __tablename__ = "hub_profile"
+    __table_args__ = {"schema": "auth"}
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default="default")
+    owner_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    headline: Mapped[str] = mapped_column(String(220), nullable=False)
+    bio: Mapped[str] = mapped_column(Text, nullable=False)
+    organization: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    contact_email: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    github_url: Mapped[str] = mapped_column(String(240), default="", nullable=False)
+    skills_csv: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

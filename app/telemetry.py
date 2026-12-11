@@ -13,6 +13,11 @@ _STOP_EVENT = threading.Event()
 _WORKER: threading.Thread | None = None
 
 
+def get_buffer_depth() -> int:
+    with _BUF_LOCK:
+        return len(_BUFFER)
+
+
 def enqueue_audit_event(
     *,
     app_id: str,

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Cổng AI Suite — CoreAuth AI{% endblock %}
+{% block title %}{{ profile.owner_name }} — Trung Tâm 4 Dự Án Học Máy &amp; CoreAuth AI Hub{% endblock %}
 {% block page_id %}portal{% endblock %}
 
 {% block body %}
@@ -12,12 +12,13 @@
         </svg>
       </span>
       <span class="brand-copy">
-        <span class="brand-name">CoreAuth AI</span>
-        <span class="brand-tag">Centralized SSO &amp; ML Suite Hub</span>
+        <span class="brand-name">CoreAuth AI Hub</span>
+        <span class="brand-tag">Central ML Portfolio · Modular Gateway · SSO</span>
       </span>
     </a>
 
     <div class="header-actions">
+      {% if authenticated and user %}
       <div class="user-chip" title="{{ user.email }}">
         <span class="user-avatar">{{ user.full_name[:2] | upper }}</span>
         <span class="user-chip-text">
@@ -25,6 +26,9 @@
           <span class="role-tag role-{{ user.role }}">{{ user.role | upper }}</span>
         </span>
       </div>
+      {% else %}
+      <a class="btn-primary btn-sm" href="/login">Đăng nhập SSO</a>
+      {% endif %}
 
       <a class="btn-ghost btn-hide-sm" href="/docs" target="_blank" rel="noopener">API Docs</a>
 
@@ -38,26 +42,31 @@
         </svg>
       </button>
 
+      {% if authenticated %}
       <button type="button" class="btn-ghost btn-logout" id="logoutBtn">Đăng xuất</button>
+      {% endif %}
     </div>
   </div>
 
   <!-- Spring-Sliding Multi-Tab Navigation Rail -->
-  <nav class="tab-rail" aria-label="Điều hướng cổng AI">
+  <nav class="tab-rail" aria-label="Điều hướng trung tâm AI">
     <div class="tab-rail-inner" id="portalTabRail" role="tablist">
       <span class="tab-slider" id="portalTabSlider" aria-hidden="true"></span>
-      <button type="button" class="tab-btn active" data-tab="apps" role="tab" aria-selected="true">
-        <span>Cổng 4 Dự Án AI</span>
+      <button type="button" class="tab-btn active" data-tab="overview" role="tab" aria-selected="true">
+        <span>Giới thiệu &amp; 4 Dự án (DA1–DA4)</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="playground" role="tab" aria-selected="false">
+        <span>ML Gateway Playground</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="architecture" role="tab" aria-selected="false">
+        <span>Kiến trúc Mô-đun &amp; DB</span>
       </button>
       <button type="button" class="tab-btn" data-tab="security" role="tab" aria-selected="false">
-        <span>Phiên &amp; RS256 JWT</span>
+        <span>Xác thực SSO &amp; Đồng bộ</span>
       </button>
-      <button type="button" class="tab-btn" data-tab="prefs" role="tab" aria-selected="false">
-        <span>Đồng Bộ Đa Dự Án</span>
-      </button>
-      {% if user.role in ['admin', 'researcher'] %}
+      {% if authenticated and user and user.role in ['admin', 'researcher'] %}
       <button type="button" class="tab-btn" data-tab="admin" role="tab" aria-selected="false">
-        <span>Quản Trị &amp; SDK Tích Hợp</span>
+        <span>Quản trị &amp; Sửa Hồ sơ</span>
       </button>
       {% endif %}
     </div>
@@ -66,20 +75,78 @@
 
 <main class="container">
   <!-- ====================================================================
-       TAB 1: CỔNG 4 DỰ ÁN AI + SMART PRE-WAKE + SSO LAUNCH
+       TAB 1: GIỚI THIỆU BẢN THÂN + SHOWCASE 4 DỰ ÁN ML (DA1 - DA4)
        ==================================================================== -->
-  <section class="tab-panel active" data-tab-panel="apps" role="tabpanel">
-    <div class="portal-banner surface-card">
-      <div class="portal-banner-copy">
-        <h1>Chào mừng trở lại, {{ user.full_name }}</h1>
+  <section class="tab-panel active" data-tab-panel="overview" role="tabpanel">
+    <!-- Personal Portfolio Hero -->
+    <article class="profile-hero surface-card" id="aboutMeCard">
+      <div class="profile-main-col">
+        <div class="profile-identity-row">
+          {% set name_parts = profile.owner_name.split() %}
+          <div class="profile-avatar-lg" aria-hidden="true">{{ (name_parts[0][0] ~ (name_parts[-1][0] if name_parts|length > 1 else '')) | upper if name_parts else 'AI' }}</div>
+          <div>
+            <span class="eyebrow-label" style="margin-bottom:4px">{{ profile.organization }}</span>
+            <h1 id="dispOwnerName">{{ profile.owner_name }}</h1>
+            <p class="profile-headline" id="dispHeadline">{{ profile.headline }}</p>
+          </div>
+        </div>
+
+        <p class="profile-bio" id="dispBio">{{ profile.bio }}</p>
+
+        <div class="skills-row" id="dispSkills">
+          {% for sk in profile.skills %}
+          <span class="skill-chip">{{ sk }}</span>
+          {% endfor %}
+        </div>
+
+        <div class="profile-links-row">
+          {% if profile.github_url %}
+          <a class="btn-secondary btn-sm" id="dispGithubLink" href="{{ profile.github_url }}" target="_blank" rel="noopener">
+            GitHub Profile &rarr;
+          </a>
+          {% endif %}
+          {% if profile.contact_email %}
+          <a class="btn-ghost btn-sm" id="dispEmailLink" href="mailto:{{ profile.contact_email }}">
+            {{ profile.contact_email }}
+          </a>
+          {% endif %}
+          <button type="button" class="btn-primary btn-sm" id="jumpPlaygroundBtn">
+            Chạy thử 4 Mô hình ML trực tiếp
+          </button>
+        </div>
+      </div>
+
+      <aside class="profile-stats-col">
+        <div class="arch-stat-box">
+          <span class="arch-stat-num">4 Mô-đun</span>
+          <span class="arch-stat-label">ML Services train &amp; deploy độc lập (DA1–DA4)</span>
+        </div>
+        <div class="arch-stat-box">
+          <span class="arch-stat-num">3 DB Modules</span>
+          <span class="arch-stat-label">auth · telemetry · moviematch (kết nối theo nhu cầu)</span>
+        </div>
+        <div class="arch-stat-box">
+          <span class="arch-stat-num">RS256 SSO</span>
+          <span class="arch-stat-label">Xác thực tập trung ~0.3 ms RAM · Argon2id + JWKS</span>
+        </div>
+        <div class="arch-stat-box">
+          <span class="arch-stat-num">LRU + Pre-Wake</span>
+          <span class="arch-stat-label">Cache đầu vào ML, Coalescing &amp; đánh thức song song</span>
+        </div>
+      </aside>
+    </article>
+
+    <!-- 4 Projects Showcase Header + Pre-Wake Controls -->
+    <div class="section-bar">
+      <div>
+        <h2>Hệ sinh thái 4 Dự án Học máy Độc lập (DA1 &rarr; DA4)</h2>
         <p class="section-sub">
-          Phiên định danh <strong>RS256</strong> của bạn đang hoạt động (hạn mức <code>{{ user.rpm }} req/phút</code>).
-          Hệ thống tự động kiểm tra &amp; đánh thức các máy chủ Render Free để bạn mở ứng dụng mượt nhất.
+          Mỗi dự án được đóng gói, huấn luyện và triển khai thành dịch vụ FastAPI độc lập trên Render — bấm để mở thẳng ứng dụng hoặc gọi thử qua ML Gateway tối ưu.
         </p>
       </div>
-      <div class="portal-banner-actions">
+      <div class="inline-actions">
         <span class="count-pill" id="warmSummaryPill">Đang kiểm tra 4 dịch vụ...</span>
-        <button type="button" class="btn-primary" id="wakeAllAppsBtn">Đánh thức cả 4 dự án</button>
+        <button type="button" class="btn-secondary btn-sm" id="wakeAllAppsBtn">Đánh thức cả 4 dự án</button>
       </div>
     </div>
 
@@ -94,8 +161,8 @@
           </span>
         </div>
 
-        <h2 class="app-title">{{ app.display_name }}</h2>
-        <div class="app-host">{{ app.base_url }}</div>
+        <h3 class="app-title">{{ app.display_name }}</h3>
+        <a class="app-host" href="{{ app.base_url }}" target="_blank" rel="noopener">{{ app.base_url }}</a>
         <p class="app-desc">{{ app.description }}</p>
 
         <div class="app-tech-row">
@@ -106,12 +173,22 @@
         </div>
 
         <div class="app-card-actions">
-          <button type="button" class="btn-primary btn-launch" data-launch-app="{{ app.app_id }}">
-            Mở ứng dụng &rarr;
-          </button>
-          <button type="button" class="btn-secondary btn-sm" data-test-sso="{{ app.app_id }}" title="Sinh One-Time Ticket thật trong PostgreSQL để kiểm tra luồng SSO">
-            Test SSO Ticket
-          </button>
+          <div class="inline-actions">
+            <button type="button" class="btn-primary btn-launch" data-launch-app="{{ app.app_id }}" data-direct-url="{{ app.base_url }}">
+              Mở ứng dụng &rarr;
+            </button>
+            <button type="button" class="btn-secondary btn-sm" data-open-playground="{{ app.app_id }}">
+              Thử API ML
+            </button>
+          </div>
+          <div class="inline-actions">
+            <a class="btn-ghost btn-sm" href="{{ app.docs_url }}" target="_blank" rel="noopener">Docs</a>
+            {% if authenticated %}
+            <button type="button" class="btn-ghost btn-sm" data-test-sso="{{ app.app_id }}" title="Sinh One-Time Ticket 30s thật trong PostgreSQL">
+              SSO Ticket
+            </button>
+            {% endif %}
+          </div>
         </div>
       </article>
       {% endfor %}
@@ -131,23 +208,193 @@
   </section>
 
   <!-- ====================================================================
-       TAB 2: PHIÊN ĐĂNG NHẬP, RS256 JWT INSPECTOR & REFRESH ROTATION
+       TAB 2: UNIFIED ML GATEWAY PLAYGROUND (LRU CACHE + COALESCING + BREAKER)
        ==================================================================== -->
-  <section class="tab-panel" data-tab-panel="security" role="tabpanel">
+  <section class="tab-panel" data-tab-panel="playground" role="tabpanel">
     <div class="panel-intro">
       <div>
-        <h1>Phiên làm việc &amp; Chữ ký RS256 JWKS</h1>
+        <h1>ML Gateway Playground — Chạy thử &amp; Đo tối ưu 4 Mô hình ML</h1>
         <p class="section-sub">
-          Mọi dự án ML xác thực Access Token trực tiếp bằng Public Key từ <code>/.well-known/jwks.json</code> mà không tốn lượt truy vấn PostgreSQL.
+          Gọi trực tiếp API của <strong>DA1–DA4</strong> qua lớp Gateway mô-đun hóa tích hợp <strong>Feature-Hash LRU Cache</strong>,
+          <strong>Single-Flight Request Coalescing</strong>, <strong>Circuit Breaker</strong> và <strong>Pool-Safe Execution (0 kết nối DB bị giữ)</strong>.
+        </p>
+      </div>
+      <span class="count-pill" id="gwLiveHitPill">Cache Hit: 0% · 0 lượt gọi</span>
+    </div>
+
+    <div class="playground-module-strip" id="gwModuleTabs">
+      {% for m in modules %}
+      <button type="button" class="gw-mod-btn {% if loop.index == 4 %}active{% endif %}" data-gw-mod="{{ m.module_id }}">
+        <span class="gw-mod-code">{{ m.project_code }}</span>
+        <span class="gw-mod-name">{{ m.display_name }}</span>
+      </button>
+      {% endfor %}
+    </div>
+
+    <div class="two-col-grid">
+      <!-- Left: Request Builder & Presets -->
+      <article class="surface-card">
+        <div class="card-header-row">
+          <div>
+            <h2 id="gwModTitle">MovieMatch Studio v2.1</h2>
+            <p class="muted-small" id="gwModMeta">--</p>
+          </div>
+          <a class="btn-ghost btn-sm" id="gwModDocsLink" href="#" target="_blank" rel="noopener">Swagger &rarr;</a>
+        </div>
+
+        <div class="preset-section">
+          <div class="muted-small" style="margin-bottom:8px">Chọn nhanh kịch bản gọi thật (Preset):</div>
+          <div class="preset-chips" id="gwPresetList"></div>
+        </div>
+
+        <div class="field-group" style="margin-top:14px">
+          <div class="field-label-row">
+            <label for="gwPayloadInput">Dữ liệu đầu vào (JSON Payload)</label>
+            <label class="checkbox-row" style="font-size:0.75rem">
+              <input type="checkbox" id="gwBypassCache" />
+              <span>Bỏ qua LRU Cache</span>
+            </label>
+          </div>
+          <textarea id="gwPayloadInput" class="json-textarea" rows="10" spellcheck="false"></textarea>
+        </div>
+
+        <div class="prefs-footer">
+          <span class="muted-small">Mẹo: Bấm gọi <strong>2 lần liên tiếp</strong> cùng 1 mẫu để xem độ trễ giảm xuống <strong>1 ms (CACHE HIT)</strong>!</span>
+          <button type="button" class="btn-primary" id="gwRunBtn">&#9654; Gọi mô hình ML ngay</button>
+        </div>
+      </article>
+
+      <!-- Right: Real-time Telemetry & Response Viewer -->
+      <article class="surface-card">
+        <div class="card-header-row">
+          <div>
+            <h2>Kết quả &amp; Chỉ số tối ưu luồng xử lý</h2>
+            <p class="muted-small">Phản hồi thực tế từ Render Microservice độc lập qua ML Gateway</p>
+          </div>
+          <span class="status-pill status-unknown" id="gwResultBadge">
+            <span class="dot"></span>
+            <span class="status-text">Sẵn sàng</span>
+          </span>
+        </div>
+
+        <div class="gw-metrics-row">
+          <div class="mini-metric">
+            <span class="mini-metric-val" id="gwResLatency">-- ms</span>
+            <span class="mini-metric-label">Tổng độ trễ</span>
+          </div>
+          <div class="mini-metric">
+            <span class="mini-metric-val" id="gwResCache">--</span>
+            <span class="mini-metric-label">Trạng thái LRU Cache</span>
+          </div>
+          <div class="mini-metric">
+            <span class="mini-metric-val" id="gwResBreaker">CLOSED</span>
+            <span class="mini-metric-label">Circuit Breaker</span>
+          </div>
+          <div class="mini-metric">
+            <span class="mini-metric-val" id="gwResDbHeld">0 / 3</span>
+            <span class="mini-metric-label">DB Pool bị giữ lúc gọi ML</span>
+          </div>
+        </div>
+
+        <pre class="code-box" id="gwResponseBox" style="margin-top:14px;min-height:245px">{
+  "hint": "Chọn một mô-đun (DA1, DA2, DA3, DA4) bên trái rồi bấm 'Gọi mô hình ML ngay' để chạy thực tế!"
+}</pre>
+      </article>
+    </div>
+  </section>
+
+  <!-- ====================================================================
+       TAB 3: KIẾN TRÚC MÔ-ĐUN HÓA & 3 MÔ-ĐUN CSDL ĐỘC LẬP (LIVE)
+       ==================================================================== -->
+  <section class="tab-panel" data-tab-panel="architecture" role="tabpanel">
+    <div class="panel-intro">
+      <div>
+        <h1>Kiến trúc Mô-đun hóa &amp; Tối ưu luồng ML – DB – Server – UI</h1>
+        <p class="section-sub">
+          Tách biệt hoàn toàn <strong>4 mô-đun ML độc lập</strong> (train/deploy/bảo trì riêng trên 4 Render Services) và <strong>3 mô-đun CSDL độc lập</strong> kết nối theo nhu cầu từng API.
+        </p>
+      </div>
+      <button type="button" class="btn-secondary" id="refreshArchBtn">Làm mới trạng thái thực tế</button>
+    </div>
+
+    <!-- Visual 4-Tier Pipeline Diagram -->
+    <article class="surface-card" style="margin-bottom:18px">
+      <div class="card-header-row">
+        <div>
+          <h2>Sơ đồ luồng xử lý tối ưu 4 tầng (End-to-End Architecture)</h2>
+          <p class="muted-small">Luồng dữ liệu phi đồng bộ, nhả kết nối DB trước khi suy luận, xác thực RS256 không chạm DB</p>
+        </div>
+        <span class="count-pill" id="archGatewaySummary">Đang tải số liệu live...</span>
+      </div>
+      <div class="pipeline-strip">
+        <div class="pipe-node">
+          <span class="pipe-step">Tầng 1 · UI</span>
+          <strong>Central Portfolio &amp; SSO Portal</strong>
+          <span class="muted-small">Smart Pre-Wake song song · Dark/Light · Zero-blocking UX</span>
+        </div>
+        <div class="pipe-arrow" aria-hidden="true">&rarr;</div>
+        <div class="pipe-node">
+          <span class="pipe-step">Tầng 2 · Web Server &amp; Auth</span>
+          <strong>FastAPI + CoreAuth RS256</strong>
+          <span class="muted-small">Verify RAM ~0.3ms · Rate Limit theo Role · GZip</span>
+        </div>
+        <div class="pipe-arrow" aria-hidden="true">&rarr;</div>
+        <div class="pipe-node">
+          <span class="pipe-step">Tầng 3 · 4 Mô-đun ML</span>
+          <strong>DA1 · DA2 · DA3 · DA4</strong>
+          <span class="muted-small">Train &amp; deploy riêng · LRU Cache · Coalescing · Breaker</span>
+        </div>
+        <div class="pipe-arrow" aria-hidden="true">&harr;</div>
+        <div class="pipe-node">
+          <span class="pipe-step">Tầng 4 · 3 Mô-đun DB</span>
+          <strong>auth · telemetry · moviematch</strong>
+          <span class="muted-small">Kết nối theo nhu cầu · Pool 2+1 · Async Batch Flush</span>
+        </div>
+      </div>
+    </article>
+
+    <!-- Live 4 Independent ML Modules Inventory -->
+    <div class="section-bar" style="margin-top:6px">
+      <div>
+        <h2>4 Mô-đun Học máy Độc lập (<code>app/ml_modules/</code>)</h2>
+        <p class="section-sub">Mỗi mô-đun quản lý độc lập vòng đời huấn luyện, triển khai, cache đầu vào và mạch bảo vệ Circuit Breaker riêng</p>
+      </div>
+    </div>
+    <div class="apps-grid" id="archMlModulesGrid" style="margin-bottom:22px">
+      <div class="empty-mini">Đang tải danh sách mô-đun ML...</div>
+    </div>
+
+    <!-- Live 3 Independent Database Modules Inventory -->
+    <div class="section-bar">
+      <div>
+        <h2>3 Mô-đun Cơ sở dữ liệu Độc lập (<code>app/db_modules/</code>)</h2>
+        <p class="section-sub">Tách schema &amp; connector rõ ràng — chỉ kết nối vào đúng API cần dùng và đóng phiên tức thì để bảo vệ pool kết nối</p>
+      </div>
+    </div>
+    <div class="three-col-grid" id="archDbModulesGrid">
+      <div class="empty-mini">Đang tải trạng thái các mô-đun CSDL...</div>
+    </div>
+  </section>
+
+  <!-- ====================================================================
+       TAB 4: XÁC THỰC SSO, RS256 JWT & ĐỒNG BỘ DỮ LIỆU ĐA DỰ ÁN
+       ==================================================================== -->
+  <section class="tab-panel" data-tab-panel="security" role="tabpanel">
+    {% if authenticated and user %}
+    <div class="panel-intro">
+      <div>
+        <h1>Xác thực tập trung RS256 JWKS &amp; Đồng bộ đa dự án</h1>
+        <p class="section-sub">
+          Quản lý chữ ký <code>RS256</code>, thử nghiệm <strong>Refresh Token Rotation</strong>, thu hồi thiết bị từ xa và đồng bộ dữ liệu cá nhân lên PostgreSQL.
         </p>
       </div>
       <div class="inline-actions">
-        <button type="button" class="btn-primary" id="rotateRefreshBtn">Xoay vòng Refresh Token ngay</button>
+        <button type="button" class="btn-primary" id="rotateRefreshBtn">Xoay vòng Refresh Token</button>
         <a class="btn-secondary" href="/.well-known/jwks.json" target="_blank" rel="noopener">Mở JWKS JSON</a>
       </div>
     </div>
 
-    <div class="two-col-grid">
+    <div class="two-col-grid" style="margin-bottom:18px">
       <article class="surface-card">
         <div class="card-header-row">
           <div>
@@ -172,23 +419,17 @@
         </div>
       </article>
     </div>
-  </section>
 
-  <!-- ====================================================================
-       TAB 3: ĐỒNG BỘ DỮ LIỆU CÁ NHÂN ĐA DỰ ÁN (POSTGRESQL)
-       ==================================================================== -->
-  <section class="tab-panel" data-tab-panel="prefs" role="tabpanel">
-    <div class="panel-intro">
-      <div>
-        <h1>Đồng bộ dữ liệu cá nhân xuyên 4 dự án</h1>
-        <p class="section-sub">
-          Lưu tập trung vào bảng <code>auth.user_project_prefs</code> trên PostgreSQL để Tủ phim MovieMatch, trạm AQI yêu thích hay cấu hình ML đi theo tài khoản trên mọi thiết bị.
-        </p>
+    <!-- Cross-Project User Preferences Sync -->
+    <article class="surface-card">
+      <div class="card-header-row">
+        <div>
+          <h2>Đồng bộ dữ liệu cá nhân xuyên 4 dự án (<code>auth.user_project_prefs</code>)</h2>
+          <p class="muted-small">Lưu Tủ phim MovieMatch, trạm AQI yêu thích hay bộ tham số mẫu ML theo tài khoản trên PostgreSQL</p>
+        </div>
+        <button type="button" class="btn-secondary btn-sm" id="loadSamplePrefBtn">Nạp JSON mẫu</button>
       </div>
-      <button type="button" class="btn-secondary" id="loadSamplePrefBtn">Nạp dữ liệu mẫu cho dự án này</button>
-    </div>
 
-    <div class="surface-card prefs-editor-card">
       <div class="prefs-toolbar">
         <div class="field-group compact-field">
           <label for="prefAppSelect">Chọn dự án cần đồng bộ</label>
@@ -201,25 +442,40 @@
         <span class="muted-small" id="prefUpdatedLabel">Chưa lưu dữ liệu nào</span>
       </div>
 
-      <textarea id="prefJsonTextarea" class="json-textarea" rows="11" spellcheck="false" aria-label="Dữ liệu JSON đồng bộ"></textarea>
+      <textarea id="prefJsonTextarea" class="json-textarea" rows="8" spellcheck="false" aria-label="Dữ liệu JSON đồng bộ"></textarea>
 
       <div class="prefs-footer">
-        <span class="muted-small">Dữ liệu được chuẩn hóa JSON (tối đa 64 KB mỗi dự án).</span>
+        <span class="muted-small">Chuẩn hóa JSON (tối đa 64 KB mỗi dự án).</span>
         <button type="button" class="btn-primary" id="savePrefBtn">Lưu đồng bộ lên PostgreSQL</button>
       </div>
-    </div>
+    </article>
+    {% else %}
+    <article class="surface-card guest-gate-card">
+      <span class="eyebrow-label">Centralized Identity · RS256 JWKS</span>
+      <h2>Đăng nhập SSO tập trung để mở khóa quản lý phiên &amp; đồng bộ cá nhân</h2>
+      <p class="section-sub" style="max-width:620px;margin:8px auto 20px">
+        Bạn đang xem cổng trung tâm ở chế độ Khách công khai (vẫn có thể xem giới thiệu, mở 4 dự án và chạy thử ML Gateway).
+        Đăng nhập bằng tài khoản CoreAuth AI để trải nghiệm <strong>RS256 JWT Inspector</strong>, <strong>Refresh Token Rotation</strong>,
+        <strong>One-Time SSO Ticket</strong> và <strong>Đồng bộ PostgreSQL</strong>.
+      </p>
+      <div class="inline-actions" style="justify-content:center">
+        <a class="btn-primary" href="/login">Đi tới Trang Đăng Nhập Tập Trung &rarr;</a>
+        <a class="btn-secondary" href="/.well-known/jwks.json" target="_blank" rel="noopener">Xem khóa công khai JWKS</a>
+      </div>
+    </article>
+    {% endif %}
   </section>
 
   <!-- ====================================================================
-       TAB 4: QUẢN TRỊ, RBAC, TELEMETRY & SDK TÍCH HỢP
+       TAB 5: QUẢN TRỊ, SỬA HỒ SƠ BẢN THÂN, RBAC, TELEMETRY & SDK
        ==================================================================== -->
-  {% if user.role in ['admin', 'researcher'] %}
+  {% if authenticated and user and user.role in ['admin', 'researcher'] %}
   <section class="tab-panel" data-tab-panel="admin" role="tabpanel">
     <div class="panel-intro">
       <div>
-        <h1>Trung tâm Quản trị, Telemetry &amp; Tích hợp SDK</h1>
+        <h1>Quản trị Hệ thống, Chỉnh sửa Hồ sơ &amp; SDK Tích hợp</h1>
         <p class="section-sub">
-          Quản lý cấu hình SSO của 4 dự án ML, lấy mã <code>COREAUTH_APP_SECRET</code> gắn vào <code>coreauth_guard.py</code> và giám sát độ trễ suy luận.
+          Cập nhật phần <strong>Giới thiệu bản thân</strong> trực tiếp trên PostgreSQL, quản lý cấu hình SSO 4 dự án ML và theo dõi Telemetry theo thời gian thực.
         </p>
       </div>
       <button type="button" class="btn-secondary" id="refreshAdminBtn">Làm mới số liệu</button>
@@ -245,11 +501,56 @@
     </div>
 
     <div class="admin-stack">
+      {% if user.role == 'admin' %}
+      <!-- Editable Personal Profile Form -->
+      <article class="surface-card">
+        <div class="card-header-row">
+          <div>
+            <h2>Chỉnh sửa phần Giới thiệu Bản thân (<code>auth.hub_profile</code>)</h2>
+            <p class="muted-small">Cập nhật họ tên, trường/đơn vị, tiểu sử, kỹ năng và đường link GitHub mà không cần sửa code</p>
+          </div>
+        </div>
+        <form id="profileEditForm" class="profile-form-grid">
+          <div class="field-group">
+            <label for="profName">Họ và tên hiển thị</label>
+            <input id="profName" type="text" required value="{{ profile.owner_name }}" />
+          </div>
+          <div class="field-group">
+            <label for="profOrg">Trường / Tổ chức / Chức danh ngắn</label>
+            <input id="profOrg" type="text" value="{{ profile.organization }}" />
+          </div>
+          <div class="field-group full-span">
+            <label for="profHeadline">Dòng tiêu đề chuyên môn (Headline)</label>
+            <input id="profHeadline" type="text" required value="{{ profile.headline }}" />
+          </div>
+          <div class="field-group full-span">
+            <label for="profBio">Giới thiệu chi tiết về bản thân &amp; định hướng 4 dự án</label>
+            <textarea id="profBio" class="json-textarea" rows="4" style="font-family:var(--font-sans)">{{ profile.bio }}</textarea>
+          </div>
+          <div class="field-group">
+            <label for="profEmail">Email liên hệ</label>
+            <input id="profEmail" type="email" value="{{ profile.contact_email }}" />
+          </div>
+          <div class="field-group">
+            <label for="profGithub">Đường dẫn GitHub</label>
+            <input id="profGithub" type="url" value="{{ profile.github_url }}" />
+          </div>
+          <div class="field-group full-span">
+            <label for="profSkills">Kỹ năng nổi bật (ngăn cách bằng dấu phẩy)</label>
+            <input id="profSkills" type="text" value="{{ profile.skills_csv }}" />
+          </div>
+          <div class="full-span" style="display:flex;justify-content:flex-end">
+            <button type="submit" class="btn-primary">Lưu Hồ sơ bản thân</button>
+          </div>
+        </form>
+      </article>
+      {% endif %}
+
       <article class="surface-card">
         <div class="card-header-row">
           <div>
             <h2>Cấu hình SSO &amp; Mã tích hợp SDK cho 4 dự án ML</h2>
-            <p class="muted-small">Sau khi bạn thêm <code>coreauth_guard.py</code> vào một dự án ML, bật công tắc <strong>SSO Callback</strong> ngay tại đây để kích hoạt đăng nhập 1 chạm.</p>
+            <p class="muted-small">Bật công tắc <strong>SSO Callback</strong> sau khi gắn <code>coreauth_guard.py</code> vào từng dự án con.</p>
           </div>
         </div>
         <div class="admin-apps-list" id="adminAppsList">
@@ -262,7 +563,7 @@
         <div class="card-header-row">
           <div>
             <h2>Quản lý người dùng &amp; Phân quyền RBAC</h2>
-            <p class="muted-small">Điều chỉnh vai trò <code>user</code> / <code>researcher</code> / <code>admin</code> hoặc khóa phiên tức thời</p>
+            <p class="muted-small">Điều chỉnh vai trò <code>user</code> / <code>researcher</code> / <code>admin</code></p>
           </div>
         </div>
         <div class="table-scroll">
@@ -285,7 +586,7 @@
         <div class="card-header-row">
           <div>
             <h2>Nhật ký Audit &amp; Telemetry ML (Batched Flush)</h2>
-            <p class="muted-small">Ghi bất đồng bộ theo lô mỗi 5 giây / 20 bản ghi để không chặn độ trễ suy luận mô hình</p>
+            <p class="muted-small">Ghi bất đồng bộ theo lô mỗi 5 giây / 20 bản ghi vào <code>telemetry_db</code></p>
           </div>
         </div>
         <div class="table-scroll">
@@ -311,9 +612,11 @@
 
 <footer class="site-footer">
   <div class="footer-inner">
-    <span>CoreAuth AI &middot; Centralized RS256 JWKS Identity Hub &amp; ML Pre-Wake Orchestrator</span>
+    <span>{{ profile.owner_name }} &middot; CoreAuth AI Central Hub &amp; 4 Modular ML Services (DA1–DA4)</span>
     <span class="footer-links">
       <a href="/health" target="_blank" rel="noopener">Health</a>
+      <span>&middot;</span>
+      <a href="/api/architecture/live" target="_blank" rel="noopener">Live Architecture JSON</a>
       <span>&middot;</span>
       <a href="/.well-known/jwks.json" target="_blank" rel="noopener">JWKS</a>
       <span>&middot;</span>
@@ -323,6 +626,6 @@
 </footer>
 
 <script id="portalBootstrap" type="application/json">
-{{ {"user": user, "claims": claims, "apps": apps, "issuer": issuer} | tojson }}
+{{ {"authenticated": authenticated, "user": user, "claims": claims, "profile": profile, "apps": apps, "modules": modules, "issuer": issuer} | tojson }}
 </script>
 {% endblock %}

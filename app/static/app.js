@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CoreAuth AI — Unified Login, Pre-Wake Orchestrator & Portal Frontend
+   CoreAuth AI v2.0 — Central ML Portfolio, Modular Gateway & SSO Frontend
    ========================================================================== */
 
 (() => {
@@ -11,7 +11,10 @@
   const state = {
     page: document.body.dataset.page || "login",
     theme: document.documentElement.getAttribute("data-theme") || "dark",
-    bootstrap: null,
+    bootstrap: {},
+    authenticated: false,
+    modules: [],
+    selectedModuleId: "moviematch",
     pollTimer: null,
     pollTicks: 0,
     expTimer: null,
@@ -27,9 +30,9 @@
       preferred_genres: ["Sci-Fi", "Thriller", "Animation"],
     },
     "air-quality": {
-      favorite_stations: ["Hanoi-Center", "HCMC-D1"],
-      alert_aqi_threshold: 100,
-      forecast_horizon_hours: 24,
+      favorite_stations: ["aotizhongxin", "changping"],
+      alert_pm25_threshold: 75,
+      horizon_hours: 1,
     },
     "breast-cancer": {
       decision_threshold: 0.5,
@@ -55,7 +58,7 @@
     el.textContent = msg;
     el.classList.remove("hidden");
     clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => el.classList.add("hidden"), 3000);
+    state.toastTimer = setTimeout(() => el.classList.add("hidden"), 3100);
   }
 
   async function apiJson(url, options = {}) {
@@ -288,12 +291,11 @@
       showToast("Đã gửi tín hiệu đánh thức song song 4 dịch vụ Render Free!");
     });
 
-    // Automatically pre-wake all 4 Render Free services in the background!
     triggerPrewakeAll(false);
   }
 
   /* ------------------------------------------------------------------------
-     Authenticated AI Portal Logic
+     Central Hub Tabs & ML Gateway Playground
      ------------------------------------------------------------------------ */
 
   function positionSlider(activeBtn) {
@@ -319,21 +321,222 @@
 
     if (activeBtn) requestAnimationFrame(() => positionSlider(activeBtn));
 
-    if (tabName === "security") {
+    if (tabName === "playground") {
+      renderPlaygroundModule(state.selectedModuleId);
+      refreshGatewaySummary();
+    } else if (tabName === "architecture") {
+      loadLiveArchitecture();
+    } else if (tabName === "security" && state.authenticated) {
       loadJwtInspector();
       loadSessions();
-    } else if (tabName === "prefs") {
       loadUserPrefs();
-    } else if (tabName === "admin") {
+    } else if (tabName === "admin" && state.authenticated) {
       loadAdminOverview();
     }
   }
 
-  async function handleAppLaunch(appId, testOnly = false) {
-    try {
-      const data = await apiJson(`/api/sso/launch/${encodeURIComponent(appId)}?test_ticket=${testOnly ? "true" : "false"}`, {
-        method: "POST",
+  function renderPlaygroundModule(moduleId) {
+    const mod = state.modules.find((m) => m.module_id === moduleId) || state.modules[0];
+    if (!mod) return;
+    state.selectedModuleId = mod.module_id;
+
+    document.querySelectorAll("#gwModuleTabs .gw-mod-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.gwMod === mod.module_id);
+    });
+
+    if ($("gwModTitle")) $("gwModTitle").textContent = `${mod.project_code} · ${mod.display_name}`;
+    if ($("gwModMeta")) $("gwModMeta").textContent = `${mod.model_name} (${mod.model_version}) · ${mod.algorithm_summary}`;
+    if ($("gwModDocsLink")) $("gwModDocsLink").href = mod.docs_url;
+
+    const presetList = $("gwPresetList");
+    const presets = mod.presets || [];
+    if (presetList) {
+      presetList.innerHTML = presets
+        .map(
+          (p, idx) =>
+            `<button type="button" class="preset-chip ${idx === 0 ? "active" : ""}" data-preset-idx="${idx}">${escapeHtml(p.label)}</button>`
+        )
+        .join("");
+
+      presetList.querySelectorAll("[data-preset-idx]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          presetList.querySelectorAll(".preset-chip").forEach((x) => x.classList.remove("active"));
+          btn.classList.add("active");
+          const chosen = presets[Number(btn.dataset.presetIdx)];
+          if (chosen && $("gwPayloadInput")) {
+            $("gwPayloadInput").value = JSON.stringify(chosen.payload, null, 2);
+          }
+        });
       });
+    }
+
+    if (presets[0] && $("gwPayloadInput")) {
+      $("gwPayloadInput").value = JSON.stringify(presets[0].payload, null, 2);
+    }
+  }
+
+  async function refreshGatewaySummary() {
+    try {
+      const data = await apiJson("/api/modules");
+      if (Array.isArray(data.modules)) state.modules = data.modules;
+      const g = data.gateway || {};
+      if ($("gwLiveHitPill")) {
+        $("gwLiveHitPill").textContent = `Cache Hit: ${g.cache_hit_pct ?? 0}% · ${g.total_gateway_calls ?? 0} lượt gọi`;
+      }
+    } catch (_) {}
+  }
+
+  async function runGatewayInvoke() {
+    const btn = $("gwRunBtn");
+    const box = $("gwResponseBox");
+    const badge = $("gwResultBadge");
+    if (!btn || !box) return;
+
+    let parsedPayload = {};
+    try {
+      parsedPayload = JSON.parse($("gwPayloadInput")?.value || "{}");
+    } catch (_) {
+      showToast("JSON đầu vào chưa hợp lệ! Hãy kiểm tra lại.");
+      return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = "Đang gọi mô-đun ML...";
+    if (badge) {
+      badge.className = "status-pill status-waking";
+      const t = badge.querySelector(".status-text");
+      if (t) t.textContent = "Đang thực thi...";
+    }
+
+    try {
+      const res = await apiJson(`/api/gateway/${encodeURIComponent(state.selectedModuleId)}/invoke`, {
+        method: "POST",
+        body: JSON.stringify({
+          payload: parsedPayload,
+          bypass_cache: Boolean($("gwBypassCache")?.checked),
+        }),
+      });
+
+      if ($("gwResLatency")) $("gwResLatency").textContent = `${res.latency_ms ?? 0} ms`;
+      if ($("gwResCache")) {
+        $("gwResCache").textContent = res.cache_hit
+          ? "LRU HIT"
+          : res.coalesced
+          ? "COALESCED"
+          : "UPSTREAM MISS";
+        $("gwResCache").style.color = res.cache_hit ? "var(--success)" : "var(--accent)";
+      }
+      if ($("gwResBreaker")) $("gwResBreaker").textContent = res.circuit_state || "CLOSED";
+      if ($("gwResDbHeld")) $("gwResDbHeld").textContent = `${res.db_connections_held ?? 0} / 3`;
+
+      if (badge) {
+        badge.className = `status-pill ${res.ok ? "status-warm" : "status-sleeping"}`;
+        const t = badge.querySelector(".status-text");
+        if (t) t.textContent = res.ok ? (res.cache_hit ? "200 · CACHE HIT" : "200 · LIVE MODEL") : "Upstream Warning";
+      }
+
+      box.textContent = JSON.stringify(res.ok ? res.data : { error: res.error, circuit_state: res.circuit_state }, null, 2);
+      refreshGatewaySummary();
+    } catch (err) {
+      if (badge) {
+        badge.className = "status-pill status-sleeping";
+        const t = badge.querySelector(".status-text");
+        if (t) t.textContent = "Lỗi gọi Gateway";
+      }
+      box.textContent = JSON.stringify({ error: err.message }, null, 2);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = "&#9654; Gọi mô hình ML ngay";
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     Tab 3: Live Modular Architecture & 3 Independent DB Modules
+     ------------------------------------------------------------------------ */
+
+  async function loadLiveArchitecture() {
+    const mlGrid = $("archMlModulesGrid");
+    const dbGrid = $("archDbModulesGrid");
+    try {
+      const data = await apiJson("/api/architecture/live");
+      const gw = data.gateway || {};
+      if ($("archGatewaySummary")) {
+        $("archGatewaySummary").textContent = `Cache Hit ${gw.cache_hit_pct ?? 0}% · ${gw.cached_entries ?? 0} mục cache · ${gw.open_breakers ?? 0} mạch ngắt`;
+      }
+
+      if (mlGrid) {
+        mlGrid.innerHTML = (data.ml_modules || [])
+          .map((m) => {
+            const rt = m.runtime || {};
+            const st = rt.status || "unknown";
+            const stCls = st === "warm" ? "status-warm" : st === "waking" ? "status-waking" : "status-sleeping";
+            const stTxt = st === "warm" ? `Warm · ${rt.latency_ms}ms` : st === "waking" ? "Đang đánh thức..." : "Sleeping / Ready";
+            return `
+              <article class="surface-card ml-mod-card">
+                <div class="app-card-top">
+                  <span class="project-tag">${escapeHtml(m.project_code)} · ${escapeHtml(m.model_name)}</span>
+                  <span class="status-pill ${stCls}"><span class="dot"></span>${escapeHtml(stTxt)}</span>
+                </div>
+                <h3 class="app-title">${escapeHtml(m.display_name)}</h3>
+                <p class="app-desc">${escapeHtml(m.algorithm_summary)}</p>
+                <div class="muted-small"><strong>Huấn luyện &amp; Triển khai độc lập:</strong> ${escapeHtml(m.training_pipeline)}</div>
+                <div class="muted-small"><strong>Kết nối DB:</strong> ${escapeHtml(m.db_dependency)}</div>
+                <div class="kv-mini-list">
+                  <span class="tech-chip">Breaker: ${escapeHtml(m.circuit_state)}</span>
+                  <span class="tech-chip">Cache: ${m.cache_entries} mục (${m.cache_hit_pct}% hit)</span>
+                  <span class="tech-chip">Gọi: ${m.stats?.total_calls || 0}</span>
+                </div>
+              </article>
+            `;
+          })
+          .join("");
+      }
+
+      if (dbGrid) {
+        dbGrid.innerHTML = (data.db_modules || [])
+          .map((d) => {
+            const mChips = Object.entries(d.metrics || {})
+              .map(([k, v]) => `<span class="tech-chip">${escapeHtml(k)}: ${escapeHtml(v)}</span>`)
+              .join("");
+            return `
+              <article class="surface-card db-mod-card">
+                <div class="app-card-top">
+                  <span class="project-tag">${escapeHtml(d.module_id)}</span>
+                  <span class="status-pill ${d.connected ? "status-warm" : "status-sleeping"}">
+                    <span class="dot"></span>${d.connected ? "Connected" : "On-Demand API"}
+                  </span>
+                </div>
+                <h3 class="app-title" style="font-size:1rem">${escapeHtml(d.name)}</h3>
+                <div class="muted-small"><strong>Engine:</strong> ${escapeHtml(d.engine)} · Schema: <code>${escapeHtml(d.schema)}</code></div>
+                <div class="muted-small"><strong>Bảng:</strong> ${(d.tables || []).map((t) => `<code>${escapeHtml(t)}</code>`).join(" ")}</div>
+                <div class="muted-small"><strong>API kết nối:</strong> ${escapeHtml((d.bound_apis || []).join(" · "))}</div>
+                <div class="kv-mini-list">${mChips}</div>
+                ${d.note ? `<div class="muted-small">${escapeHtml(d.note)}</div>` : ""}
+              </article>
+            `;
+          })
+          .join("");
+      }
+    } catch (err) {
+      showToast(`Không tải được kiến trúc live: ${err.message}`);
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     SSO Launch, RS256 Inspector, Sessions, Prefs & Admin
+     ------------------------------------------------------------------------ */
+
+  async function handleAppLaunch(appId, directUrl, testOnly = false) {
+    if (!state.authenticated && !testOnly) {
+      window.open(directUrl, "_blank", "noopener");
+      return;
+    }
+
+    try {
+      const data = await apiJson(
+        `/api/sso/launch/${encodeURIComponent(appId)}?test_ticket=${testOnly ? "true" : "false"}`,
+        { method: "POST" }
+      );
 
       const box = $("ssoTraceBox");
       const title = $("ssoTraceTitle");
@@ -365,7 +568,11 @@
         showToast(`Đã tạo thành công One-Time Ticket thật cho ${data.display_name}!`);
       }
     } catch (err) {
-      showToast(`Lỗi mở ứng dụng: ${err.message}`);
+      if (!testOnly && directUrl) {
+        window.open(directUrl, "_blank", "noopener");
+      } else {
+        showToast(`Lỗi SSO: ${err.message}`);
+      }
     }
   }
 
@@ -387,10 +594,7 @@
   async function loadJwtInspector() {
     try {
       const data = await apiJson("/api/auth/me");
-      if (!data.authenticated) {
-        window.location.href = "/login";
-        return;
-      }
+      if (!data.authenticated) return;
       if ($("jwtVerifyMeta")) {
         $("jwtVerifyMeta").textContent = `Thuật toán ${data.alg} · Key ID: ${data.kid} · Verify RAM: ${data.verify_ms} ms`;
       }
@@ -402,9 +606,7 @@
         );
       }
       startExpCountdown(data.claims?.exp);
-    } catch (err) {
-      showToast(`Không tải được JWT: ${err.message}`);
-    }
+    } catch (_) {}
   }
 
   async function loadSessions() {
@@ -479,9 +681,7 @@
       const data = await apiJson("/api/prefs");
       state.prefsCache = data.prefs || {};
       renderSelectedPref();
-    } catch (err) {
-      showToast(`Lỗi tải dữ liệu đồng bộ: ${err.message}`);
-    }
+    } catch (_) {}
   }
 
   async function loadAdminOverview() {
@@ -633,6 +833,8 @@
     } catch (_) {
       state.bootstrap = {};
     }
+    state.authenticated = Boolean(state.bootstrap.authenticated);
+    state.modules = Array.isArray(state.bootstrap.modules) ? state.bootstrap.modules : [];
 
     document.querySelectorAll("#portalTabRail .tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => switchPortalTab(btn.dataset.tab));
@@ -646,11 +848,13 @@
     const firstBtn = document.querySelector("#portalTabRail .tab-btn.active");
     if (firstBtn) requestAnimationFrame(() => positionSlider(firstBtn));
 
+    $("jumpPlaygroundBtn")?.addEventListener("click", () => switchPortalTab("playground"));
+
     $("logoutBtn")?.addEventListener("click", async () => {
       try {
         await apiJson("/api/auth/logout", { method: "POST" });
       } catch (_) {}
-      window.location.href = "/login";
+      window.location.href = "/";
     });
 
     $("wakeAllAppsBtn")?.addEventListener("click", () => {
@@ -659,11 +863,28 @@
     });
 
     document.querySelectorAll("[data-launch-app]").forEach((btn) => {
-      btn.addEventListener("click", () => handleAppLaunch(btn.dataset.launchApp, false));
+      btn.addEventListener("click", () => handleAppLaunch(btn.dataset.launchApp, btn.dataset.directUrl, false));
     });
 
     document.querySelectorAll("[data-test-sso]").forEach((btn) => {
-      btn.addEventListener("click", () => handleAppLaunch(btn.dataset.testSso, true));
+      btn.addEventListener("click", () => handleAppLaunch(btn.dataset.testSso, "", true));
+    });
+
+    document.querySelectorAll("[data-open-playground]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.selectedModuleId = btn.dataset.openPlayground;
+        switchPortalTab("playground");
+      });
+    });
+
+    document.querySelectorAll("#gwModuleTabs .gw-mod-btn").forEach((btn) => {
+      btn.addEventListener("click", () => renderPlaygroundModule(btn.dataset.gwMod));
+    });
+
+    $("gwRunBtn")?.addEventListener("click", runGatewayInvoke);
+    $("refreshArchBtn")?.addEventListener("click", () => {
+      loadLiveArchitecture();
+      showToast("Đã làm mới trạng thái 4 mô-đun ML & 3 mô-đun DB.");
     });
 
     $("rotateRefreshBtn")?.addEventListener("click", async () => {
@@ -678,7 +899,6 @@
     });
 
     $("reloadSessionsBtn")?.addEventListener("click", loadSessions);
-
     $("prefAppSelect")?.addEventListener("change", renderSelectedPref);
 
     $("loadSamplePrefBtn")?.addEventListener("click", () => {
@@ -696,7 +916,7 @@
       try {
         parsed = JSON.parse(raw);
       } catch (_) {
-        showToast("JSON chưa đúng cú pháp! Hãy kiểm tra lại dấu ngoặc và dấu phẩy.");
+        showToast("JSON chưa đúng cú pháp! Hãy kiểm tra lại.");
         return;
       }
       try {
@@ -706,9 +926,41 @@
         });
         state.prefsCache[appId] = { payload: parsed, updated_at: res.updated_at };
         renderSelectedPref();
-        showToast(`Đã đồng bộ dữ liệu ${appId} lên PostgreSQL (auth.user_project_prefs)!`);
+        showToast(`Đã đồng bộ dữ liệu ${appId} lên PostgreSQL!`);
       } catch (err) {
         showToast(`Lỗi lưu dữ liệu: ${err.message}`);
+      }
+    });
+
+    $("profileEditForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await apiJson("/api/profile", {
+          method: "PUT",
+          body: JSON.stringify({
+            owner_name: $("profName").value.trim(),
+            organization: $("profOrg").value.trim(),
+            headline: $("profHeadline").value.trim(),
+            bio: $("profBio").value.trim(),
+            contact_email: $("profEmail").value.trim(),
+            github_url: $("profGithub").value.trim(),
+            skills_csv: $("profSkills").value.trim(),
+          }),
+        });
+        const p = res.profile;
+        if (p) {
+          if ($("dispOwnerName")) $("dispOwnerName").textContent = p.owner_name;
+          if ($("dispHeadline")) $("dispHeadline").textContent = p.headline;
+          if ($("dispBio")) $("dispBio").textContent = p.bio;
+          if ($("dispSkills")) {
+            $("dispSkills").innerHTML = (p.skills || [])
+              .map((s) => `<span class="skill-chip">${escapeHtml(s)}</span>`)
+              .join("");
+          }
+        }
+        showToast("Đã lưu Hồ sơ Giới thiệu Bản thân vào PostgreSQL (auth.hub_profile)!");
+      } catch (err) {
+        showToast(`Lỗi lưu hồ sơ: ${err.message}`);
       }
     });
 
@@ -717,7 +969,6 @@
       showToast("Đã làm mới thống kê & Telemetry.");
     });
 
-    // Fire non-blocking pre-wake on portal load
     triggerPrewakeAll(false);
   }
 
