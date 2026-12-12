@@ -480,3 +480,48 @@ def get_all_project_db_statuses() -> list[dict[str, Any]]:
                 }
             )
     return statuses
+
+
+def get_project_db_user_directory(limit_per_project: int = 30) -> list[dict[str, Any]]:
+    """Read registered accounts directly from each project's dedicated Neon/SQLite DB (DA1 -> DA4)."""
+    rows_out: list[dict[str, Any]] = []
+    for app_id, spec in PROJECT_DB_SPECS.items():
+        try:
+            init_single_project_db(app_id)
+            eng, mode, prefix, safe_host = _resolve_engine(app_id)
+            with eng.connect() as conn:
+                users = (
+                    conn.execute(
+                        text(
+                            f"""
+                            SELECT user_id, email, full_name, role, provisioned_at, last_synced_at
+                            FROM {prefix}user_profiles
+                            ORDER BY last_synced_at DESC
+                            LIMIT :lim
+                            """
+                        ),
+                        {"lim": limit_per_project},
+                    )
+                    .mappings()
+                    .all()
+                )
+            for u in users:
+                rows_out.append(
+                    {
+                        "app_id": app_id,
+                        "project_code": spec["project_code"],
+                        "db_name": spec["db_name"],
+                        "host": safe_host,
+                        "mode": mode,
+                        "user_id": u["user_id"],
+                        "email": u["email"],
+                        "full_name": u["full_name"],
+                        "role": u["role"],
+                        "provisioned_at": u["provisioned_at"],
+                        "last_synced_at": u["last_synced_at"],
+                    }
+                )
+        except Exception:
+            continue
+    rows_out.sort(key=lambda r: str(r.get("last_synced_at") or ""), reverse=True)
+    return rows_out

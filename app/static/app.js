@@ -644,13 +644,101 @@
       refreshGatewaySummary();
     } else if (tabName === "architecture") {
       loadLiveArchitecture();
-    } else if (tabName === "security" && state.authenticated) {
-      loadMyProjectDbs();
-      loadJwtInspector();
-      loadSessions();
-      loadUserPrefs();
-    } else if (tabName === "admin" && state.authenticated) {
+    } else if (tabName === "databases") {
+      loadProjectDbsDirectory();
+    } else if (tabName === "admin") {
       loadAdminOverview();
+    }
+  }
+
+  let _projDbAccounts = [];
+
+  function renderProjectDbAccountsTable() {
+    const tbody = $("projectDbAccountsTbody");
+    const countEl = $("projDbAccountsCount");
+    if (!tbody) return;
+
+    const q = ($("projDbUserSearch")?.value || "").trim().toLowerCase();
+    const proj = $("projDbProjectFilter")?.value || "";
+
+    const filtered = _projDbAccounts.filter((r) => {
+      if (proj && r.app_id !== proj) return false;
+      if (q) {
+        const hay = `${r.project_code} ${r.db_name} ${r.full_name} ${r.email} ${r.role}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (countEl) countEl.textContent = `${filtered.length} / ${_projDbAccounts.length} tài khoản`;
+
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--ink-muted)">Chưa có tài khoản nào khớp bộ lọc — hãy đăng ký trên trang Đăng nhập của từng dự án DA1–DA4!</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered
+      .map(
+        (r) => `
+        <tr>
+          <td>
+            <span class="project-tag">${escapeHtml(r.project_code)}</span>
+            <div class="muted-small" style="margin-top:4px"><code>${escapeHtml(r.db_name)}</code></div>
+          </td>
+          <td>
+            <strong>${escapeHtml(r.full_name)}</strong>
+            <div class="muted-small">${escapeHtml(r.email)}</div>
+          </td>
+          <td><span class="tech-chip">${escapeHtml(r.role || "user")}</span></td>
+          <td><code style="font-size:0.74rem">${escapeHtml(r.host || "--")}</code></td>
+          <td><span class="muted-small">${escapeHtml(formatDateShort(r.last_synced_at || r.provisioned_at))}</span></td>
+        </tr>
+      `
+      )
+      .join("");
+  }
+
+  async function loadProjectDbsDirectory() {
+    const grid = $("projectDbsCardsGrid");
+    const badge = $("projDbTotalBadge");
+    try {
+      const data = await apiJson("/api/project-dbs/directory");
+      const dbs = data.project_dbs || [];
+      _projDbAccounts = data.accounts || [];
+
+      const okCount = dbs.filter((d) => d.connected).length;
+      if (badge) badge.textContent = `${okCount} / ${dbs.length} CSDL Độc lập Online`;
+
+      if (grid) {
+        grid.innerHTML = dbs
+          .map((d) => {
+            const m = d.metrics || {};
+            return `
+              <article class="surface-card db-mod-card">
+                <div class="app-card-top">
+                  <span class="project-tag">${escapeHtml(d.project_code)} · ${escapeHtml(d.schema)}</span>
+                  <span class="status-pill ${d.connected ? "status-warm" : "status-sleeping"}">
+                    <span class="dot"></span>${d.connected ? "Connected" : "Chưa gắn URL"}
+                  </span>
+                </div>
+                <h3 class="app-title" style="font-size:0.98rem">${escapeHtml(d.name)}</h3>
+                <div class="muted-small"><strong>Engine:</strong> ${escapeHtml(d.engine)}</div>
+                <div class="muted-small"><strong>Host:</strong> <code>${escapeHtml(d.host || m.host || "--")}</code></div>
+                <div class="kv-mini-list" style="margin-top:8px">
+                  <span class="tech-chip">${m.provisioned_users ?? 0} tài khoản</span>
+                  <span class="tech-chip">${m.ml_records ?? 0} bản ghi ML</span>
+                  ${m.isolation ? `<span class="tech-chip">${escapeHtml(m.isolation)}</span>` : ""}
+                </div>
+                ${d.note ? `<div class="muted-small" style="margin-top:6px">${escapeHtml(d.note)}</div>` : ""}
+              </article>
+            `;
+          })
+          .join("");
+      }
+
+      renderProjectDbAccountsTable();
+    } catch (err) {
+      if (grid) grid.innerHTML = `<div class="empty-mini">Không tải được 4 CSDL dự án: ${escapeHtml(err.message)}</div>`;
     }
   }
 
@@ -1645,12 +1733,19 @@
       }
     });
 
+    $("refreshProjectDbsDirBtn")?.addEventListener("click", () => {
+      loadProjectDbsDirectory();
+      showToast("Đã làm mới 4 CSDL độc lập & danh sách tài khoản DA1–DA4.");
+    });
+    $("projDbUserSearch")?.addEventListener("input", renderProjectDbAccountsTable);
+    $("projDbProjectFilter")?.addEventListener("change", renderProjectDbAccountsTable);
+
     $("adminUserSearch")?.addEventListener("input", renderAdminUsersTable);
     $("adminUserRoleFilter")?.addEventListener("change", renderAdminUsersTable);
 
     $("refreshAdminBtn")?.addEventListener("click", () => {
       loadAdminOverview();
-      showToast("Đã làm mới danh sách tài khoản & Telemetry.");
+      showToast("Đã làm mới cấu hình 4 Dự án & Telemetry.");
     });
 
     $("userModalClose")?.addEventListener("click", closeUserModal);
@@ -1677,11 +1772,7 @@
       showToast(state.motionOn ? "Đã bật nền động hoa anh đào & thú cưng!" : "Đã tạm dừng chuyển động nền.");
     });
 
-    if (state.page === "portal") {
-      initPortalPage();
-    } else {
-      initLoginPage();
-    }
+    initPortalPage();
   }
 
   if (document.readyState === "loading") {

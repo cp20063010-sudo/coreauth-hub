@@ -18,19 +18,7 @@
     </a>
 
     <div class="header-actions">
-      {% if authenticated and user %}
-      <div class="user-chip" title="{{ user.email }}">
-        {% set u_parts = user.full_name.split() %}
-        <span class="user-avatar">{{ (u_parts[0][0] ~ (u_parts[-1][0] if u_parts|length > 1 else '')) | upper if u_parts else 'U' }}</span>
-        <span class="user-chip-text">
-          <strong>{{ user.full_name }}</strong>
-          <span class="role-tag role-{{ user.role }}">{{ user.role | upper }}</span>
-        </span>
-      </div>
-      {% else %}
-      <a class="btn-primary btn-sm" href="/login">Đăng nhập SSO</a>
-      {% endif %}
-
+      <span class="count-pill btn-hide-sm">4 Dự án · 4 CSDL Độc lập</span>
       <a class="btn-ghost btn-hide-sm" href="/docs" target="_blank" rel="noopener">API Docs</a>
       <button type="button" class="btn-ghost btn-sm btn-hide-sm" id="motionToggleBtn" title="Bật / tắt nền động và thú cưng chuyển động">Nền động: Bật</button>
 
@@ -43,14 +31,10 @@
           <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
         </svg>
       </button>
-
-      {% if authenticated %}
-      <button type="button" class="btn-ghost btn-logout" id="logoutBtn">Đăng xuất</button>
-      {% endif %}
     </div>
   </div>
 
-  <!-- Spring-Sliding Multi-Tab Navigation Rail -->
+  <!-- Spring-Sliding Multi-Tab Navigation Rail (No Login Gate on Central Hub) -->
   <nav class="tab-rail" aria-label="Điều hướng trung tâm AI">
     <div class="tab-rail-inner" id="portalTabRail" role="tablist">
       <span class="tab-slider" id="portalTabSlider" aria-hidden="true"></span>
@@ -63,14 +47,12 @@
       <button type="button" class="tab-btn" data-tab="architecture" role="tab" aria-selected="false">
         <span>Kiến trúc Mô-đun &amp; DB</span>
       </button>
-      <button type="button" class="tab-btn" data-tab="security" role="tab" aria-selected="false">
-        <span>Xác thực SSO &amp; Đồng bộ</span>
+      <button type="button" class="tab-btn" data-tab="databases" role="tab" aria-selected="false">
+        <span>4 CSDL &amp; Tài khoản DA1–DA4</span>
       </button>
-      {% if authenticated and user and user.role in ['admin', 'researcher'] %}
       <button type="button" class="tab-btn" data-tab="admin" role="tab" aria-selected="false">
-        <span>Quản trị &amp; Tài khoản</span>
+        <span>Quản trị URL &amp; Hồ sơ</span>
       </button>
-      {% endif %}
     </div>
   </nav>
 </header>
@@ -425,118 +407,85 @@
   </section>
 
   <!-- ====================================================================
-       TAB 4: XÁC THỰC SSO, CSDL RIÊNG TỪNG DỰ ÁN & ĐỒNG BỘ DỮ LIỆU
+       TAB 4: 4 CSDL ĐỘC LẬP & DANH SÁCH TÀI KHOẢN CỦA TỪNG DỰ ÁN (DA1 -> DA4)
        ==================================================================== -->
-  <section class="tab-panel" data-tab-panel="security" role="tabpanel">
-    {% if authenticated and user %}
+  <section class="tab-panel" data-tab-panel="databases" role="tabpanel">
     <div class="panel-intro">
       <div>
-        <h1>Xác thực tập trung RS256 JWKS &amp; CSDL Riêng từng Dự án</h1>
+        <h1>4 Cơ sở dữ liệu Độc lập &amp; Tài khoản theo từng Dự án (DA1 &rarr; DA4)</h1>
         <p class="section-sub">
-          Quản lý chữ ký <code>RS256</code>, xem <strong>4 CSDL độc lập đã tự động khởi tạo cho tài khoản của bạn</strong> và đồng bộ dữ liệu đa dự án.
+          Mỗi dự án (DA1, DA2, DA3, DA4) tự có trang đăng nhập và <strong>máy chủ CSDL PostgreSQL Neon hoàn toàn tách biệt</strong>. Trang chủ trung tâm không yêu cầu đăng nhập và chỉ giám sát trực tiếp trạng thái 4 CSDL này.
         </p>
       </div>
       <div class="inline-actions">
-        <button type="button" class="btn-primary" id="rotateRefreshBtn">Xoay vòng Refresh Token</button>
+        <button type="button" class="btn-primary" id="refreshProjectDbsDirBtn">Làm mới 4 CSDL Neon</button>
         <a class="btn-secondary" href="/.well-known/jwks.json" target="_blank" rel="noopener">Mở JWKS JSON</a>
       </div>
     </div>
 
-    <!-- Per-Project Provisioned Databases Card -->
     <article class="surface-card" style="margin-bottom:18px">
       <div class="card-header-row">
         <div>
-          <h2>Không gian Cơ sở dữ liệu Riêng theo từng Dự án (DA1 &rarr; DA4)</h2>
-          <p class="muted-small">Mỗi dự án có bảng <code>user_profiles</code> &amp; <code>ml_records</code> tách biệt hoàn toàn — tự động ghi nhận mỗi lần bạn gọi mô hình ML!</p>
+          <h2>Trạng thái 4 Máy chủ CSDL Riêng (DA1 &rarr; DA4)</h2>
+          <p class="muted-small">Tách biệt 100% khỏi cơ sở dữ liệu trang chủ — mỗi dự án sở hữu bảng <code>users</code>, <code>user_profiles</code> &amp; <code>ml_records</code> độc lập</p>
         </div>
-        <button type="button" class="btn-primary btn-sm" id="provisionMyDbsBtn">Khởi tạo / Đồng bộ đủ 4 CSDL</button>
+        <span class="count-pill" id="projDbTotalBadge">Đang tải...</span>
       </div>
-      <div class="apps-grid" id="myProjectDbsGrid">
-        <div class="empty-mini">Đang kiểm tra 4 CSDL dự án của bạn...</div>
+      <div class="apps-grid" id="projectDbsCardsGrid">
+        <div class="empty-mini">Đang kết nối kiểm tra 4 CSDL dự án...</div>
       </div>
     </article>
-
-    <div class="two-col-grid" style="margin-bottom:18px">
-      <article class="surface-card">
-        <div class="card-header-row">
-          <div>
-            <h2>RS256 Access JWT Claims (Đang hoạt động)</h2>
-            <p class="muted-small" id="jwtVerifyMeta">Đang tải thông tin xác thực...</p>
-          </div>
-          <span class="count-pill" id="jwtExpCountdown">--:--</span>
-        </div>
-        <pre class="code-box" id="jwtClaimsBox">{}</pre>
-      </article>
-
-      <article class="surface-card">
-        <div class="card-header-row">
-          <div>
-            <h2>Thiết bị &amp; Phiên Refresh Token (Reuse Detection)</h2>
-            <p class="muted-small">Thu hồi từ xa bất kỳ phiên nào nếu phát hiện thiết bị lạ</p>
-          </div>
-          <button type="button" class="btn-secondary btn-sm" id="reloadSessionsBtn">Làm mới</button>
-        </div>
-        <div class="session-list" id="sessionsList">
-          <div class="empty-mini">Đang tải danh sách phiên...</div>
-        </div>
-      </article>
-    </div>
 
     <article class="surface-card">
       <div class="card-header-row">
         <div>
-          <h2>Đồng bộ dữ liệu cá nhân xuyên 4 dự án (<code>auth.user_project_prefs</code>)</h2>
-          <p class="muted-small">Lưu Tủ phim MovieMatch, trạm AQI yêu thích hay bộ tham số mẫu ML theo tài khoản trên PostgreSQL</p>
+          <h2>Danh sách Tài khoản đã Đăng ký trên 4 Dự án (<code>user_profiles</code>)</h2>
+          <p class="muted-small">Tổng hợp thời gian thực từ 4 CSDL riêng biệt của DA1, DA2, DA3 và DA4</p>
         </div>
-        <button type="button" class="btn-secondary btn-sm" id="loadSamplePrefBtn">Nạp JSON mẫu</button>
+        <span class="count-pill" id="projDbAccountsCount">0 tài khoản</span>
       </div>
 
-      <div class="prefs-toolbar">
-        <div class="field-group compact-field">
-          <label for="prefAppSelect">Chọn dự án cần đồng bộ</label>
-          <select id="prefAppSelect" class="select-input">
-            {% for app in apps %}
-            <option value="{{ app.app_id }}">{{ app.project_label }} · {{ app.display_name }}</option>
-            {% endfor %}
-          </select>
+      <div class="user-filter-bar">
+        <div class="field-group" style="flex:1;min-width:220px">
+          <input id="projDbUserSearch" type="search" placeholder="Tìm theo họ tên, email hoặc dự án..." />
         </div>
-        <span class="muted-small" id="prefUpdatedLabel">Chưa lưu dữ liệu nào</span>
+        <select id="projDbProjectFilter" class="select-input" style="width:auto;min-width:175px" aria-label="Lọc theo dự án">
+          <option value="">Tất cả 4 dự án</option>
+          <option value="iris">DA1 · Iris Classifier</option>
+          <option value="breast-cancer">DA2 · Breast Cancer SVM</option>
+          <option value="air-quality">DA3 · Air Quality AQI</option>
+          <option value="moviematch">DA4 · MovieMatch Studio</option>
+        </select>
       </div>
 
-      <textarea id="prefJsonTextarea" class="json-textarea" rows="8" spellcheck="false" aria-label="Dữ liệu JSON đồng bộ"></textarea>
-
-      <div class="prefs-footer">
-        <span class="muted-small">Chuẩn hóa JSON (tối đa 64 KB mỗi dự án).</span>
-        <button type="button" class="btn-primary" id="savePrefBtn">Lưu đồng bộ lên PostgreSQL</button>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Dự án &amp; CSDL</th>
+              <th>Họ tên &amp; Email</th>
+              <th>Vai trò</th>
+              <th>Host lưu trữ</th>
+              <th>Đăng nhập / Đồng bộ gần nhất</th>
+            </tr>
+          </thead>
+          <tbody id="projectDbAccountsTbody">
+            <tr><td colspan="5" style="text-align:center;color:var(--ink-muted)">Đang tải danh sách tài khoản từ 4 CSDL...</td></tr>
+          </tbody>
+        </table>
       </div>
     </article>
-    {% else %}
-    <article class="surface-card guest-gate-card">
-      <span class="eyebrow-label">Centralized Identity · RS256 JWKS</span>
-      <h2>Đăng nhập SSO tập trung để mở khóa quản lý phiên &amp; đồng bộ cá nhân</h2>
-      <p class="section-sub" style="max-width:620px;margin:8px auto 20px">
-        Bạn đang xem cổng trung tâm ở chế độ Khách công khai (vẫn có thể xem giới thiệu, mở 4 dự án và chạy thử ML Gateway).
-        Đăng nhập bằng tài khoản CoreAuth AI để trải nghiệm <strong>RS256 JWT Inspector</strong>, <strong>Quên mật khẩu OTP</strong>,
-        <strong>One-Time SSO Ticket</strong> và <strong>Đồng bộ PostgreSQL</strong>.
-      </p>
-      <div class="inline-actions" style="justify-content:center">
-        <a class="btn-primary" href="/login">Đi tới Trang Đăng Nhập Tập Trung &rarr;</a>
-        <a class="btn-secondary" href="/.well-known/jwks.json" target="_blank" rel="noopener">Xem khóa công khai JWKS</a>
-      </div>
-    </article>
-    {% endif %}
   </section>
 
   <!-- ====================================================================
-       TAB 5: QUẢN TRỊ TÀI KHOẢN NGƯỜI DÙNG, HỒ SƠ BẢN THÂN, SDK & TELEMETRY
+       TAB 5: QUẢN TRỊ URL DỰ ÁN, HỒ SƠ BẢN THÂN & TELEMETRY
        ==================================================================== -->
-  {% if authenticated and user and user.role in ['admin', 'researcher'] %}
   <section class="tab-panel" data-tab-panel="admin" role="tabpanel">
     <div class="panel-intro">
       <div>
-        <h1>Quản trị Tài khoản Người dùng, Hồ sơ &amp; SDK Tích hợp</h1>
+        <h1>Quản trị Đường dẫn 4 Dự án, Hồ sơ Bản thân &amp; Telemetry</h1>
         <p class="section-sub">
-          Xem toàn bộ tài khoản người dùng đã đăng ký, hỗ trợ cấp lại mật khẩu, chỉnh sửa phần <strong>Giới thiệu bản thân</strong> và giám sát Telemetry ML.
+          Chỉnh sửa trực tiếp phần <strong>Giới thiệu bản thân</strong>, cập nhật nhanh đường link Render của từng dự án và theo dõi độ trễ ML Gateway.
         </p>
       </div>
       <button type="button" class="btn-secondary" id="refreshAdminBtn">Làm mới số liệu</button>
@@ -544,15 +493,15 @@
 
     <div class="kpi-grid">
       <article class="surface-card kpi-card">
-        <span class="kpi-label">Tổng tài khoản đã tạo</span>
+        <span class="kpi-label">Tài khoản trên 4 CSDL</span>
         <strong class="kpi-value" id="admUsers">--</strong>
       </article>
       <article class="surface-card kpi-card">
-        <span class="kpi-label">Phiên đang hoạt động</span>
+        <span class="kpi-label">CSDL Dự án Đang kết nối</span>
         <strong class="kpi-value" id="admSessions">--</strong>
       </article>
       <article class="surface-card kpi-card">
-        <span class="kpi-label">Sự kiện SSO &amp; ML Audit</span>
+        <span class="kpi-label">Sự kiện ML Gateway Audit</span>
         <strong class="kpi-value" id="admEvents">--</strong>
       </article>
       <article class="surface-card kpi-card">
@@ -562,50 +511,7 @@
     </div>
 
     <div class="admin-stack">
-      {% if user.role == 'admin' %}
-      <!-- 1. Full Registered User Directory (Answers: Where to view newly created users!) -->
-      <article class="surface-card">
-        <div class="card-header-row">
-          <div>
-            <h2>Danh sách &amp; Thông tin Tài khoản Người dùng (<code>auth.users</code>)</h2>
-            <p class="muted-small">Mọi người dùng tự đăng ký tài khoản mới sẽ xuất hiện ngay tại đây kèm ngày tạo, thiết bị, lịch sử dùng ML và nút đặt lại mật khẩu.</p>
-          </div>
-          <span class="count-pill" id="adminUserCountPill">0 tài khoản</span>
-        </div>
-
-        <div class="user-filter-bar">
-          <div class="field-group" style="flex:1;min-width:220px">
-            <input id="adminUserSearch" type="search" placeholder="Tìm theo họ tên hoặc email người dùng..." />
-          </div>
-          <select id="adminUserRoleFilter" class="select-input" style="width:auto;min-width:165px" aria-label="Lọc theo vai trò">
-            <option value="">Tất cả vai trò</option>
-            <option value="admin">Admin</option>
-            <option value="researcher">Researcher</option>
-            <option value="user">User</option>
-          </select>
-        </div>
-
-        <!-- Pending Forgot-Password OTP Codes for Admin assistance -->
-        <div id="adminPendingResetsBox" class="pending-resets-box hidden"></div>
-
-        <div class="table-scroll">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Tài khoản (Họ tên &amp; Email)</th>
-                <th>Vai trò RBAC</th>
-                <th>Ngày tạo / Đăng nhập cuối</th>
-                <th>Hoạt động</th>
-                <th>Trạng thái</th>
-                <th>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody id="adminUsersTbody"></tbody>
-          </table>
-        </div>
-      </article>
-
-      <!-- 2. Editable Personal Profile Form -->
+      <!-- 1. Editable Personal Profile Form -->
       <article class="surface-card">
         <div class="card-header-row">
           <div>
@@ -647,13 +553,13 @@
           </div>
         </form>
       </article>
-      {% endif %}
 
+      <!-- 2. Direct URL Editor for all 4 Projects -->
       <article class="surface-card">
         <div class="card-header-row">
           <div>
-            <h2>Cấu hình SSO &amp; Mã tích hợp SDK cho 4 dự án ML</h2>
-            <p class="muted-small">Bật công tắc <strong>SSO Callback</strong> sau khi gắn <code>coreauth_guard.py</code> vào từng dự án con.</p>
+            <h2>Quản lý Đường dẫn (URL) của 4 Dự án ML (DA1 &rarr; DA4)</h2>
+            <p class="muted-small">Sửa trực tiếp đường dẫn Render nếu bạn redeploy sang tên miền mới — áp dụng ngay cho cả Trang chủ &amp; ML Gateway.</p>
           </div>
         </div>
         <div class="admin-apps-list" id="adminAppsList">
@@ -661,6 +567,7 @@
         </div>
       </article>
 
+      <!-- 3. ML Telemetry Logs -->
       <article class="surface-card">
         <div class="card-header-row">
           <div>
@@ -686,7 +593,6 @@
       </article>
     </div>
   </section>
-  {% endif %}
 </main>
 
 <!-- Cute Animated Sakura Animal Meadow Strip above Footer -->

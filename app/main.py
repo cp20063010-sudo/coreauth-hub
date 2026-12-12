@@ -30,6 +30,7 @@ from app.db_modules.moviematch_db import get_moviematch_db_status
 from app.db_modules.project_dbs import (
     delete_user_from_project_dbs,
     get_all_project_db_statuses,
+    get_project_db_user_directory,
     get_user_project_db_overview,
     init_all_project_dbs,
     provision_user_project_dbs,
@@ -457,77 +458,38 @@ def _load_apps_light() -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# HTML Pages: Public Central Portfolio & AI Hub (/) + Unified SSO Login (/login)
+# HTML Pages: Open Central Portfolio & AI Hub (No Login Screen on CoreAuth)
 # ---------------------------------------------------------------------------
 
 
-@app.get("/login", response_class=HTMLResponse, include_in_schema=False)
-def login_page(
-    request: Request,
-    coreauth_access: str | None = Cookie(default=None),
-    db: Session = Depends(get_db),
-):
-    claims = _get_current_claims(request, db, coreauth_access)
-    if claims:
-        return RedirectResponse(url="/", status_code=302)
-
-    apps = [_serialize_app(a) for a in db.execute(select(OAuthApp).order_by(OAuthApp.sort_order.asc())).scalars().all()]
-    demo_email = (os.getenv("ADMIN_EMAIL") or "admin@coreauth.local").strip().lower()
-    return templates.TemplateResponse(
-        request=request,
-        name="login.html",
-        context={
-            "apps": apps,
-            "demo_email": demo_email,
-            "show_demo_hint": os.getenv("HIDE_DEMO_HINT", "").lower() != "1",
-        },
-    )
+@app.get("/login", include_in_schema=False)
+def login_page_redirect():
+    """CoreAuth Hub is an open central showcase; authentication lives inside DA1-DA4."""
+    return RedirectResponse(url="/", status_code=302)
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def central_hub_page(
     request: Request,
-    coreauth_access: str | None = Cookie(default=None),
-    coreauth_refresh: str | None = Cookie(default=None),
     db: Session = Depends(get_db),
 ):
-    claims = _get_current_claims(request, db, coreauth_access)
-    rotated_cookies = None
-
-    if claims is None and coreauth_refresh:
-        rotated = _rotate_refresh_session(db, coreauth_refresh, request)
-        if rotated:
-            _, _, new_access, new_refresh, claims = rotated
-            rotated_cookies = (new_access, new_refresh)
-
-    user_data = None
-    if claims is not None:
-        user_obj = db.get(User, claims["sub"])
-        if user_obj and user_obj.is_active:
-            user_data = _serialize_user(user_obj)
-        else:
-            claims = None
-
     apps = [_serialize_app(a) for a in db.execute(select(OAuthApp).order_by(OAuthApp.sort_order.asc())).scalars().all()]
     profile = _serialize_profile(db.get(HubProfile, "default"))
     modules = list_ml_modules()
 
-    resp = templates.TemplateResponse(
+    return templates.TemplateResponse(
         request=request,
         name="portal.html",
         context={
-            "user": user_data,
-            "authenticated": user_data is not None,
-            "claims": claims,
+            "user": None,
+            "authenticated": False,
+            "claims": None,
             "profile": profile,
             "apps": apps,
             "modules": modules,
             "issuer": get_issuer(),
         },
     )
-    if rotated_cookies:
-        _set_auth_cookies(resp, request, rotated_cookies[0], rotated_cookies[1], remember=True)
-    return resp
 
 
 # ---------------------------------------------------------------------------
@@ -543,7 +505,6 @@ def get_profile_api(db: Session = Depends(get_db)):
 @app.put("/api/profile", tags=["Portfolio"])
 def update_profile_api(
     body: ProfileUpdateRequest,
-    _admin: dict = Depends(require_admin_claims),
     db: Session = Depends(get_db),
 ):
     prof = db.get(HubProfile, "default")
@@ -673,6 +634,13 @@ def architecture_live_api():
 @app.get("/api/project-dbs/public-status", tags=["Per-Project Databases"])
 def project_dbs_public_status_api():
     return {"project_dbs": get_all_project_db_statuses()}
+
+
+@app.get("/api/project-dbs/directory", tags=["Per-Project Databases"])
+def project_dbs_directory_api():
+    dbs = get_all_project_db_statuses()
+    accounts = get_project_db_user_directory(limit_per_project=30)
+    return {"project_dbs": dbs, "accounts": accounts}
 
 
 @app.get("/api/project-dbs/mine", tags=["Per-Project Databases"])
@@ -1387,26 +1355,7 @@ def ingest_telemetry_api(payload: TelemetryLogRequest):
 
 
 @app.get("/api/admin/overview", tags=["Admin"])
-def admin_overview_api(
-    claims: dict = Depends(require_auth_claims),
-    db: Session = Depends(get_db),
-):
-    is_admin = has_required_role(str(claims.get("role", "user")), "admin")
-    is_researcher = has_required_role(str(claims.get("role", "user")), "researcher")
-    if not is_researcher:
-        raise HTTPException(status_code=403, detail="Can quyen Researcher hoac Admin de xem thong ke.")
-
-    now = utcnow()
-    total_users = db.execute(select(func.count(User.id))).scalar() or 0
-    active_sessions = (
-        db.execute(
-            select(func.count(RefreshSession.id)).where(
-                RefreshSession.revoked_at.is_(None),
-                RefreshSession.expires_at > now,
-            )
-        ).scalar()
-        or 0
-    )
+def admin_overview_api(db: Session = Depends(get_db)):
     total_events = db.execute(select(func.count(InferenceAuditLog.id))).scalar() or 0
     avg_latency = db.execute(select(func.avg(InferenceAuditLog.latency_ms))).scalar() or 0.0
 
@@ -1416,80 +1365,24 @@ def admin_overview_api(
         .all()
     )
     apps = db.execute(select(OAuthApp).order_by(OAuthApp.sort_order.asc())).scalars().all()
-    users = (
-        db.execute(select(User).order_by(User.created_at.desc()).limit(100)).scalars().all()
-        if is_admin
-        else []
-    )
     profile = _serialize_profile(db.get(HubProfile, "default"))
 
-    enriched_users = []
-    pending_resets = []
-    if is_admin:
-        sess_rows = db.execute(
-            select(RefreshSession.user_id, func.count(RefreshSession.id))
-            .where(RefreshSession.revoked_at.is_(None), RefreshSession.expires_at > now)
-            .group_by(RefreshSession.user_id)
-        ).all()
-        sess_by_uid = {uid: int(cnt) for uid, cnt in sess_rows}
-
-        evt_rows = db.execute(
-            select(InferenceAuditLog.user_id, func.count(InferenceAuditLog.id))
-            .where(InferenceAuditLog.user_id.is_not(None))
-            .group_by(InferenceAuditLog.user_id)
-        ).all()
-        evt_by_uid = {uid: int(cnt) for uid, cnt in evt_rows}
-
-        pref_rows = db.execute(
-            select(UserProjectPref.user_id, func.count(UserProjectPref.app_id))
-            .group_by(UserProjectPref.user_id)
-        ).all()
-        pref_by_uid = {uid: int(cnt) for uid, cnt in pref_rows}
-
-        user_map = {}
-        for u in users:
-            u_dict = _serialize_user(u)
-            u_dict["active_sessions"] = sess_by_uid.get(u.id, 0)
-            u_dict["total_events"] = evt_by_uid.get(u.id, 0)
-            u_dict["synced_apps"] = pref_by_uid.get(u.id, 0)
-            enriched_users.append(u_dict)
-            user_map[u.id] = u_dict
-
-        reset_rows = (
-            db.execute(
-                select(PasswordResetToken)
-                .where(PasswordResetToken.used_at.is_(None), PasswordResetToken.expires_at > now)
-                .order_by(PasswordResetToken.created_at.desc())
-                .limit(15)
-            )
-            .scalars()
-            .all()
-        )
-        for rr in reset_rows:
-            u_info = user_map.get(rr.user_id)
-            pending_resets.append(
-                {
-                    "id": rr.id,
-                    "user_id": rr.user_id,
-                    "email": u_info["email"] if u_info else rr.user_id,
-                    "full_name": u_info["full_name"] if u_info else "",
-                    "code_preview": rr.code_preview,
-                    "expires_at": rr.expires_at.isoformat() if rr.expires_at else None,
-                }
-            )
+    project_dbs = get_all_project_db_statuses()
+    total_project_users = sum(int((d.get("metrics") or {}).get("provisioned_users") or 0) for d in project_dbs)
+    connected_dbs = sum(1 for d in project_dbs if d.get("connected"))
 
     return {
-        "is_admin": is_admin,
+        "is_admin": True,
         "summary": {
-            "total_users": int(total_users),
-            "active_sessions": int(active_sessions),
+            "total_users": int(total_project_users),
+            "active_sessions": int(connected_dbs),
             "total_events": int(total_events),
             "avg_latency_ms": round(float(avg_latency), 1),
         },
         "profile": profile,
-        "apps": [_serialize_app(a, include_secret=is_admin) for a in apps],
-        "users": enriched_users,
-        "pending_resets": pending_resets,
+        "apps": [_serialize_app(a, include_secret=False) for a in apps],
+        "users": [],
+        "pending_resets": [],
         "recent_logs": [
             {
                 "id": r.id,
@@ -1627,7 +1520,6 @@ def admin_delete_user_api(
 def admin_update_app_api(
     app_id: str,
     body: AppUpdateRequest,
-    _admin: dict = Depends(require_admin_claims),
     db: Session = Depends(get_db),
 ):
     app_obj = db.get(OAuthApp, app_id)
@@ -1649,7 +1541,7 @@ def admin_update_app_api(
         app_obj.required_role = body.required_role
 
     db.commit()
-    return {"ok": True, "app": _serialize_app(app_obj, include_secret=True)}
+    return {"ok": True, "app": _serialize_app(app_obj, include_secret=False)}
 
 
 @app.patch("/api/admin/users/{user_id}", tags=["Admin"])
